@@ -49,7 +49,7 @@ def compatibility(cands, side_tol, look_misses=1):
 
 
 def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, budget=20000, repairs=400,
-          require=None, skip=()):
+          require=None, skip=(), fixed=None, domains=False):
     """({(i, j): candidate}, missing [(i, j, wanted corners, 0)]).
 
     A cell with a wall corner takes a piece from the kit's wall families ("walls": {"families"}):
@@ -60,7 +60,11 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
     stray bits of road). Network tiles are used even from families the kit otherwise avoids.
 
     require: {(i, j): label prefix} cells that must take a piece of that family (a drawn grid's
-    beach), whatever the kit otherwise avoids. skip: cells left empty (our own rock stands there)."""
+    beach), whatever the kit otherwise avoids. skip: cells left empty (our own rock stands there).
+
+    fixed: {(i, j): candidate} cells that keep that pose (an editor's re-solve of a few cells: the
+    rest stay as they are); with repairs=0 no corner is moved. domains: return ({cell: bool mask},
+    candidates) after propagation instead of solving (the poses each cell can still take)."""
     from .kit import feature
     W, D = ground.shape[0] - 1, ground.shape[1] - 1
     nets = nets or {}
@@ -172,6 +176,13 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
             else:
                 dom[c] = d
     solve.repaired = ground
+    if fixed:
+        index = {id(c): k for k, c in enumerate(cands)}
+        for c, cand in fixed.items():
+            k = index.get(id(cand))
+            if c in dom and k is not None:
+                dom[c] = np.zeros(len(cands), bool)
+                dom[c][k] = True
 
     def want(i, j):
         return [None if np.isnan(x) else float(x) for x in four(ground, i, j)]
@@ -196,6 +207,8 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
     if empty:
         return {}, [(i, j, want(i, j), 0) for i, j in empty]
     bad = propagate(dom, list(dom))
+    if domains:
+        return dom, cands
     if bad:
         return {}, [(bad[0], bad[1], want(*bad), 0)]
     stack, steps = [], 0

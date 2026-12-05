@@ -63,6 +63,26 @@ def outpost_patch(ground, nets, basins, size):
     return best and best[1]
 
 
+def kit_levels(cfg):
+    """Every height a land's tiles may sit at: the kit's floors, a river's bed, a sea cliff's foot."""
+    levels = list(cfg["levels"])
+    if cfg.get("river"):                                # the river's water level: its pieces go there too
+        levels.append(cfg["levels"][0] - cfg["river"].get("depth", cfg["step"]))
+    coast = cfg.get("coast") or {}
+    if coast.get("island"):
+        levels.append(float(coast.get("cliff_base", cfg["levels"][0] - 32)))   # sea cliffs stand on it
+    return levels
+
+
+def load_kit(base_dat, cfg, name_of):
+    """The kit a land is laid from (kit.load, with the levels and options its config asks for)."""
+    coast = cfg.get("coast") or {}
+    kit = K.load(base_dat, name_of, levels=kit_levels(cfg), holes=bool(coast.get("island")),
+                 compound_tiles=cfg.get("compound", False), open_below=coast.get("open_below"))
+    kit["from_zone"] = cfg["from"]                      # the base zone: its own models need no copying
+    return kit
+
+
 def lay(base_dat, settings, name_of, kit=None):
     """The land of an "outdoor" block, before anything stands on it: the layout from its seed and
     the kit's tiles laid on it (generate() goes on from here; outdoors/preview.py stops here).
@@ -86,15 +106,10 @@ def lay(base_dat, settings, name_of, kit=None):
         W, D = g_ground.shape[0] - 1, g_ground.shape[1] - 1
     else:
         W, D = (win[2], win[3]) if mp else settings.get("size", [16, 14])
-    levels = list(cfg["levels"])
-    if cfg.get("river"):                                # the river's water level: its pieces go there too
-        levels.append(cfg["levels"][0] - cfg["river"].get("depth", cfg["step"]))
+    levels = kit_levels(cfg)
+    kit = kit or load_kit(base_dat, cfg, name_of)
+    kit["from_zone"] = cfg["from"]                      # (a kit passed in, too)
     coast = cfg.get("coast") or {}
-    if coast.get("island"):
-        levels.append(float(coast.get("cliff_base", cfg["levels"][0] - 32)))   # sea cliffs stand on it
-    kit = kit or K.load(base_dat, name_of, levels=levels, holes=bool(coast.get("island")),
-                        compound_tiles=cfg.get("compound", False), open_below=coast.get("open_below"))
-    kit["from_zone"] = cfg["from"]                      # the base zone: its own models need no copying
     if settings.get("frozen"):                          # laid once and kept (frozen.py): no search
         from . import frozen as F
         land, props = F.restore(settings["frozen"], kit)
