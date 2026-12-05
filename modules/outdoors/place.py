@@ -103,6 +103,41 @@ def base_raw(dat, name16):
             return sec.raw
 
 
+def group_templates(group, kit, source, name_of, ours=frozenset()):
+    """{anchor: [template]} for one of a "buildings" block's groups (buildings.learn), each template
+    marked with its zone, weight, sink and front. source(zid) -> (tris, objs, dat), None the base
+    zone; ours: the base zone's model names (a borrowed set sharing one is left out)."""
+    from . import buildings as B
+    zid = group.get("from")
+    zid = None if zid == kit.get("from_zone") else zid
+    tris, objs, _ = source(zid)
+    temps = B.learn(tris, objs, name_of, group["sets"], core=group.get("core"))
+    drop = set(group.get("exclude", []))            # neighbours learned with it but not of it (a palm's fronds)
+    if drop:
+        for ts in temps.values():
+            for t in ts:
+                t["parts"] = [p for p in t["parts"] if name_of(p[0]) not in drop]
+                t["names"] = [n for n in t["names"] if n not in drop]
+    for a in list(temps):
+        if zid is not None:
+            # a borrowed model whose name the base zone already has would be drawn as the base's own
+            clash = {name_of(n) for t in temps[a] for n, *_ in t["parts"] if n in ours}
+            if clash:
+                print(f"  buildings: {a!r} left out, the base zone has models named {sorted(clash)}")
+                del temps[a]
+                continue
+        for t in temps[a]:
+            t["zone"], t["weight"] = zid, float(group.get("weight", 1.0)) / max(1, len(group["sets"]))
+            if "sink" in group:
+                t["sink"] = group["sink"]       # set lower than a house: a tower's own ground hides
+            if "front" in group:
+                # the way in, stated (x, z in the anchor's frame): a ramp the guess can't see
+                fx, fz = group["front"]
+                k = math.hypot(fx, fz) or 1.0
+                t["front"] = (fx / k, fz / k)
+    return temps
+
+
 def buildings(spec, placed, kit, nets, rng, name_of, keep_clear, base_dat):
     """Buildings (buildings.py): houses from this zone or others, beside our roads or as a town of
     streets on the level terraces, with watchtowers at its corners and walls round it. Returns
@@ -135,34 +170,7 @@ def buildings(spec, placed, kit, nets, rng, name_of, keep_clear, base_dat):
     ours = set(kit["tris"]) | set(kit["meshes"])
 
     def learn(group):
-        zid = group.get("from")
-        zid = None if zid == kit.get("from_zone") else zid
-        tris, objs, _ = source(zid)
-        temps = B.learn(tris, objs, name_of, group["sets"], core=group.get("core"))
-        drop = set(group.get("exclude", []))            # neighbours learned with it but not of it (a palm's fronds)
-        if drop:
-            for ts in temps.values():
-                for t in ts:
-                    t["parts"] = [p for p in t["parts"] if name_of(p[0]) not in drop]
-                    t["names"] = [n for n in t["names"] if n not in drop]
-        for a in list(temps):
-            if zid is not None:
-                # a borrowed model whose name the base zone already has would be drawn as the base's own
-                clash = {name_of(n) for t in temps[a] for n, *_ in t["parts"] if n in ours}
-                if clash:
-                    print(f"  buildings: {a!r} left out, the base zone has models named {sorted(clash)}")
-                    del temps[a]
-                    continue
-            for t in temps[a]:
-                t["zone"], t["weight"] = zid, float(group.get("weight", 1.0)) / max(1, len(group["sets"]))
-                if "sink" in group:
-                    t["sink"] = group["sink"]       # set lower than a house: a tower's own ground hides
-                if "front" in group:
-                    # the way in, stated (x, z in the anchor's frame): a ramp the guess can't see
-                    fx, fz = group["front"]
-                    k = math.hypot(fx, fz) or 1.0
-                    t["front"] = (fx / k, fz / k)
-        return temps
+        return group_templates(group, kit, source, name_of, ours)
     groups = spec.get("groups") or [{"from": spec["from"], "sets": spec["sets"]}]
     temps = {}
     for g in groups:
