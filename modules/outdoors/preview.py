@@ -78,6 +78,7 @@ def preview_land(name, settings, types, out_dir, variants, seeds, layout, fields
     for v in range(variants + 1):
         s = {k: val for k, val in settings.items() if k not in ("buildings", "mobs", "offset", "name")}
         if v:
+            s.pop("frozen", None)                       # new layouts: from the seed, not the kept land
             s["seed"] = seeds + v
             if layout == "fields":
                 s["layout"] = "fields"

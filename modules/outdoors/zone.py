@@ -95,6 +95,11 @@ def lay(base_dat, settings, name_of, kit=None):
     kit = kit or K.load(base_dat, name_of, levels=levels, holes=bool(coast.get("island")),
                         compound_tiles=cfg.get("compound", False), open_below=coast.get("open_below"))
     kit["from_zone"] = cfg["from"]                      # the base zone: its own models need no copying
+    if settings.get("frozen"):                          # laid once and kept (frozen.py): no search
+        from . import frozen as F
+        land, props = F.restore(settings["frozen"], kit)
+        return {"cfg": cfg, "mp": mp, "win": win, "city_map": city_map, "rng": rng, "coast": coast, "kit": kit,
+                "props": props, **land}
     for attempt in range(300):                          # layouts from the seed until one the kit can lay
         slopes, crossings = {}, []
         if grid:
@@ -166,10 +171,16 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
         land[k] for k in ("slopes", "crossings", "ground", "basins", "bays", "nets", "placed", "attempt", "skip"))
     if mp:
         from . import city
-    rules = P.learn(kit, name_of)
+    frozen_props = land.get("props")                    # a frozen land's props, kept as they were
     spans = bridges(placed, kit, cfg, crossings, name_of)
-    props = P.place(placed, kit, rules, cfg, rng, obj_of)
-    props = [p for p in props if not any(abs(p["pos"][0] - x) < r and abs(p["pos"][2] - z) < r for x, z, r in spans["keep_clear"])]
+    if frozen_props is None:
+        rules = P.learn(kit, name_of)
+        props = P.place(placed, kit, rules, cfg, rng, obj_of)
+        props = [p for p in props if not any(abs(p["pos"][0] - x) < r and abs(p["pos"][2] - z) < r for x, z, r in spans["keep_clear"])]
+    else:
+        props = list(frozen_props)
+    if mp and frozen_props is not None:
+        raise ValueError("a frozen land over a city map isn't supported yet")
     if mp:
         from .place import sources
         houses, borrowed = city.place(city_map, win, placed, kit, rng, name_of, base_dat, settings.get("city", {}),
@@ -210,12 +221,16 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
             return not any(city.inside(x, z, r) or city.near_line(x, z, [list(r) + [r[0]]])[0] < gap
                            for r in houses["rects"])
         return not any(math.hypot(x - cx_, z - cz_) < r + 2 for cx_, cz_, r in houses["keep_clear"])
-    props = [p for p in props if clear(p)]
-    if settings.get("scatter_clear"):                    # the source's own scatter kept off them too
-        props = [p for p in props if not any(math.hypot(p["pos"][0] - (x - shift_xz[0]), p["pos"][2] - (z - shift_xz[1])) < r
-                                             for x, z, r in settings["scatter_clear"])]
-    for i0, j0, i1, j1, _ in houses["sites"]:           # the village's streets and yards stay clear
-        props = [p for p in props if not (i0 * TILE - 4 <= p["pos"][0] <= i1 * TILE + 4 and j0 * TILE - 4 <= p["pos"][2] <= j1 * TILE + 4)]
+    if frozen_props is None:                             # (a frozen land's props stand where they were put)
+        props = [p for p in props if clear(p)]
+        if settings.get("scatter_clear"):                # the source's own scatter kept off them too
+            props = [p for p in props if not any(math.hypot(p["pos"][0] - (x - shift_xz[0]), p["pos"][2] - (z - shift_xz[1])) < r
+                                                 for x, z, r in settings["scatter_clear"])]
+        for i0, j0, i1, j1, _ in houses["sites"]:       # the village's streets and yards stay clear
+            props = [p for p in props if not (i0 * TILE - 4 <= p["pos"][0] <= i1 * TILE + 4 and j0 * TILE - 4 <= p["pos"][2] <= j1 * TILE + 4)]
+    if settings.get("_capture"):                         # for freeze.py: the land as laid, to keep
+        from . import frozen as F
+        captured = F.capture(land, props)
 
     # the way in (the first basin) sits on the origin; the grid keeps the source's alignment
     shift = np.round(np.array([-basins[0][0] * TILE, 0.0, -basins[0][1] * TILE]) / TILE) * TILE
@@ -492,7 +507,8 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
                 "ground": ground, "placed": placed, "shift": tuple(float(v) for v in shift),
                 # the laid tiles' real surface, for standing monsters on (mobs.py)
                 "surface": P.Ground({k: T.placed(kit["tris"][c["name"]], obj_of(c, k)).reshape(-1, 3, 3)
-                                    for k, c in placed.items()})}
+                                    for k, c in placed.items()}),
+                **({"frozen": captured} if settings.get("_capture") else {})}
 
     if settings.get("_parts"):
         # a region of another zone (regions.py): its pieces, for the main zone to take in
@@ -502,6 +518,8 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
     if regions:
         from . import regions as R
         import caves
+        if settings.get("_capture"):
+            regions = [{**r, "_capture": True} for r in regions]
         region_summaries = R.merge(geometry, regions, name_of, generate, caves.zone_dat, K.config,
                                    settings.get("max_texture"))
     stats = report if report is not None else {}
