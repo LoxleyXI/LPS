@@ -6,6 +6,8 @@ browser, textured from the player's own game files. Local only.
 
 then open http://localhost:8765. The page reloads itself when architecture.py changes.
 http://localhost:8765/camp is the camp editor: a generated zone's camps, laid by hand (camp.html).
+http://localhost:8765/edit is the zone editor: a frozen land (frozen.py) drawn as it builds, its
+props and camp moved, turned, added and removed, saved back into the zone file (edit.html).
 """
 import argparse
 import importlib
@@ -39,9 +41,10 @@ def zone_sections(zid):
     return _cache[("secs", zid)]
 
 
-def texture_png(zid, short):
-    """A zone's texture by short name, as PNG bytes (RGBA)."""
-    key = ("png", zid, short)
+def texture_png(zid, short, opaque=False):
+    """A zone's texture by short name, as PNG bytes (RGBA; opaque: its alpha dropped, for meshes the
+    client draws without cutting)."""
+    key = ("png", zid, short, opaque)
     if key in _cache:
         return _cache[key]
     from PIL import Image
@@ -66,7 +69,7 @@ def texture_png(zid, short):
             img = img[::-1]                          # paletted ones are stored bottom up
         a = img[..., 3].astype(np.float32)
         img = img.copy()
-        img[..., 3] = np.clip(a * 2, 0, 255).astype(np.uint8)   # FFXI alpha: 0x80 is opaque
+        img[..., 3] = 255 if opaque else np.clip(a * 2, 0, 255).astype(np.uint8)   # FFXI alpha: 0x80 is opaque
         buf = io.BytesIO()
         Image.fromarray(img, "RGBA").save(buf, "PNG")
         _cache[key] = buf.getvalue()
@@ -105,17 +108,30 @@ def rock_json(q):
     return {"name": "rock", "parts": parts, "triangles": int(sum(len(p["idx"]) // 3 for p in parts))}
 
 
+def zone_meshes(zid):
+    """{short name: mesh} of a zone, decrypted once."""
+    key = ("meshes", zid)
+    if key not in _cache:
+        tabs = fz.key_tables()
+        out = {}
+        for s in zone_sections(zid):
+            if s.kind != fz.T_MESH:
+                continue
+            b = bytearray(s.raw[16:])
+            fz.mesh_decrypt(b, tabs)
+            m = fz.read_mesh(b)
+            out.setdefault(_name(m["name"]), m)
+        _cache[key] = out
+    return _cache[key]
+
+
 def model_json(zid, short):
     """A source zone's model, y up, wound counter-clockwise from its front like ours."""
-    tabs = fz.key_tables()
-    for s in zone_sections(zid):
-        if s.kind != fz.T_MESH:
-            continue
-        b = bytearray(s.raw[16:])
-        fz.mesh_decrypt(b, tabs)
-        m = fz.read_mesh(b)
-        if _name(m["name"]) != short:
-            continue
+    key = ("model", zid, short)
+    if key in _cache:
+        return _cache[key]
+    m = zone_meshes(zid).get(short)
+    if m is not None:
         parts = []
         for p in m["parts"]:
             t = fz.part_triangles(p, bool(m["config"] & 1))
@@ -124,11 +140,16 @@ def model_json(zid, short):
             pos = p["pos"] * np.array([1, -1, 1], np.float32)
             nrm = p["nrm"] * np.array([1, -1, 1], np.float32)
             col = p["col"][:, :3].mean(1) / 128.0
-            parts.append({"texture": bytes(p["texture"]).decode("ascii", "replace").split()[-1], "zone": zid,
+            alpha = np.clip(p["col"][:, 3] / 128.0, 0.0, 1.0)  # FFXI: 0x80 opaque; less blends a layer in
+            tex = bytes(p["texture"]).split(b"\0")[0].decode("ascii", "replace").split()
+            parts.append({"texture": tex[-1] if tex else "", "zone": zid,      # "": a part with no texture
                           "pos": pos.ravel().round(4).tolist(), "nrm": nrm.ravel().round(3).tolist(),
                           "uv": p["uv"].ravel().round(5).tolist(), "col": col.round(3).tolist(),
+                          "rgb": (p["col"][:, [2, 1, 0]] / 128.0).ravel().round(3).tolist(),   # the vertex tint (stored BGRA)
+                          **({"alpha": alpha.round(3).tolist()} if alpha.min() < 0.99 else {}),
                           "idx": t.ravel().tolist()})
-        return {"name": short, "parts": parts, "triangles": int(sum(len(p["idx"]) // 3 for p in parts))}
+        _cache[key] = {"name": short, "parts": parts, "triangles": int(sum(len(p["idx"]) // 3 for p in parts))}
+        return _cache[key]
     return None
 
 
@@ -190,15 +211,16 @@ def camp_json(q):
     lo = float(np.nanmin(H)) if np.isfinite(H).any() else 0.0
     H = np.where(np.isfinite(H) & (H > -900), H, lo - 6)
     spec = data["entry"]["outdoor"]
-    reserve = int((spec.get("entry") or {}).get("reserve", 0))
-    return {"zone": zone, "lands": [l["name"] for l in data["lands"]], "land": k, "name": land["name"],
+    block = _lands(spec)[k]
+    return {"zone": zone, "zone_id": data["entry"].get("zone_id"), "lands": [l["name"] for l in data["lands"]],
+            "land": k, "name": land["name"],
             "shift": [float(v) for v in s.get("shift", (0, 0, 0))],
             "terrain": {"x0": float(x0), "z0": float(z0), "step": step, "nx": len(xs), "nz": len(zs),
                         "h": [round(float(v), 2) for v in H]},
             "roads": [list(c) for c in s.get("roads", []) if x0 <= c[0] * T.TILE <= x1 and z0 <= c[1] * T.TILE <= z1],
             "tile": T.TILE, "site": camp["site"], "camp": {kk: camp[kk] for kk in ("houses", "fire", "spots")},
             "fixed": bool(camp.get("fixed")), "templates": camp["templates"],
-            "places": 1 + reserve, "roles": spec.get("camp_roles", [])}
+            "roles": _roles(spec, block, k)}
 
 
 def camp_save(body):
@@ -217,8 +239,133 @@ def camp_save(body):
                          "houses": [{"anchor": hh["anchor"], "variant": int(hh["variant"]), "x": round(float(hh["x"]), 3),
                                      "z": round(float(hh["z"]), 3), "yaw": round(float(hh["yaw"]), 4)} for hh in c["houses"]],
                          "spots": [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in c["spots"]]}
-    path.write_text(json.dumps(doc, indent=2) + "\n")
+    from outdoors import frozen as F
+    path.write_text(F.dumps(doc))                    # a frozen land's lists stay one line each
     return {"saved": str(path), "reset": bool(body.get("reset"))}
+
+
+# ---- the zone editor (edit.html): a frozen land, read straight from the zone file ----
+
+def _lands(spec):
+    return [spec] + list(spec.get("regions", []))
+
+
+def _roles(spec, block, k):
+    """Names for a camp's places, in order (a land's "camp_roles", the main land's for itself):
+    only labels, for the editors; a place without one is shown by number."""
+    return block.get("camp_roles") or (spec.get("camp_roles", []) if k == 0 else [])
+
+
+def _source(zid):
+    """(tris, objs, dat) of a zone, cached for the server's life."""
+    key = ("src", zid)
+    if key not in _cache:
+        from zonekit import tiles as T
+        dat = caves.zone_dat(zid).read_bytes()
+        tris, objs, _ = T.read(dat)
+        _cache[key] = (tris, objs, dat)
+    return _cache[key]
+
+
+def _templates(block, home):
+    """The camp's house templates for a land, as the camp editor sends them."""
+    b = block.get("buildings") or {}
+    groups = b.get("groups") or ([{"from": b["from"], "sets": b["sets"]}] if b.get("sets") else [])
+    key = ("temps", home, json.dumps(groups, sort_keys=True))
+    if key not in _cache:
+        from outdoors.place import group_templates
+        kit = {"from_zone": home}
+        out = []
+        for g in groups:
+            temps = group_templates(g, kit, lambda z: _source(home if z is None else z), _name)
+            for a, ts in temps.items():
+                for i, t in enumerate(ts):
+                    out.append({"anchor": a, "variant": i, "zone": t.get("zone") or home,
+                                "box": list(t["box"]), "front": list(t["front"]),
+                                "sink": t.get("sink", (b.get("town") or {}).get("sink", 0.5)),
+                                "parts": [[_name(n), float(dy), [float(v) for v in sc], [float(v) for v in off]]
+                                          for n, dy, sc, off in t["parts"]]})
+        _cache[key] = out
+    return _cache[key]
+
+
+def land_json(q):
+    """A frozen land for the editor: ?zone=NAME&land=0. Tiles, props and the camp, in the land's own
+    frame (FFXI x, z; heights up), with the models' zone ids."""
+    from zonekit import tiles as T
+    import outdoors
+    zone, k = q["zone"], int(q.get("land", 0))
+    path = _zone_path(zone)
+    entry = json.loads(path.read_text())["zones"][0]
+    spec = entry["outdoor"]
+    blocks = _lands(spec)
+    names = [spec.get("land", entry["name"])] + [r.get("name", f"region {n}") for n, r in enumerate(blocks[1:], 1)]
+    block = blocks[k]
+    fr = block.get("frozen")
+    if not fr:
+        return {"error": f"{names[k]} isn't frozen yet. Freeze the zone to edit it (or run "
+                         f"python3 modules/outdoors/freeze.py on its zone file).", "lands": names, "unfrozen": True}
+    cfg = outdoors.kit.config(block["kit"])
+    home = cfg["from"]
+    b0 = fr["basins"][0]
+    shift = [round(-b0[0]) * T.TILE, 0.0, round(-b0[1]) * T.TILE]
+    if k:
+        off = block.get("offset", [0, 0])
+        shift[0] += round(off[0] / T.TILE) * T.TILE
+        shift[2] += round(off[1] / T.TILE) * T.TILE
+    town = (block.get("buildings") or {}).get("town") or {}
+    camp = town.get("fixed")
+    tile_names = sorted({t[2] for t in fr["tiles"]})
+    props_avail = sorted(n for n in zone_meshes(home) if n not in tile_names)
+    return {"zone": zone, "zone_id": entry.get("zone_id"), "lands": names, "land": k, "name": names[k],
+            "home": home, "tile": T.TILE, "size": fr["size"], "shift": shift, "compound": bool(cfg.get("compound")),
+            "ground": fr["ground"], "tiles": fr["tiles"], "props": fr["props"], "roads": fr["nets"],
+            "sea": float(cfg["coast"]["sea_level"]) if (cfg.get("coast") or {}).get("sea_level") is not None else None,
+            "props_avail": props_avail, "camp": camp, "templates": _templates(block, home) if camp else [],
+            "roles": _roles(spec, block, k)}
+
+
+_freezing = threading.Lock()
+
+
+def land_freeze(body):
+    """Freeze a zone file's lands from their seeds (freeze.py), for the editor's first open of a
+    zone: about two generations' time. Written only when the frozen file builds the same zone."""
+    from outdoors import freeze as Z
+    if not _freezing.acquire(blocking=False):
+        raise ValueError("a freeze is already running")
+    try:
+        lines = []
+        Z.freeze(_zone_path(body["zone"]), log=lines.append)
+        return {"log": lines}
+    finally:
+        _freezing.release()
+
+
+def land_save(body):
+    """Write a land's props and camp back into its frozen block."""
+    from outdoors import frozen as F
+    zone, k = body["zone"], int(body["land"])
+    path = _zone_path(zone)
+    doc = json.loads(path.read_text())
+    block = _lands(doc["zones"][0]["outdoor"])[k]
+    if not block.get("frozen"):
+        raise ValueError("that land isn't frozen")
+    props = []
+    for p in body["props"]:
+        name, x, y, z, yaw, sx, sy, sz, solid = p
+        props.append([str(name), float(x), float(y), float(z), float(yaw), float(sx), float(sy), float(sz), bool(solid)])
+    block["frozen"]["props"] = props
+    c = body.get("camp")
+    if c:
+        block["buildings"]["town"]["fixed"] = {
+            "fire": [float(v) for v in c["fire"]],             # full precision: what wasn't moved builds as it did
+            "houses": [{"anchor": h["anchor"], "variant": int(h["variant"]), "x": float(h["x"]),
+                        "z": float(h["z"]), "yaw": float(h["yaw"])} for h in c["houses"]],
+            "spots": [[float(p[0]), float(p[1])] + ([float(p[2])] if len(p) > 2 and p[2] is not None else [])
+                      for p in c["spots"]]}
+    path.write_text(F.dumps(doc))
+    return {"saved": str(path), "props": len(props)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -245,6 +392,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send((HERE / "camp.html").read_bytes(), "text/html")
             if parts == ["api", "camp"]:
                 return self.send(camp_json(q))
+            if parts == ["edit"]:
+                return self.send((HERE / "edit.html").read_bytes(), "text/html")
+            if parts == ["api", "land"]:
+                return self.send(land_json(q))
             if parts == ["api", "version"]:
                 return self.send({"version": ARCH.stat().st_mtime})
             if parts == ["api", "pieces"]:
@@ -258,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                 j = model_json(int(parts[2]), parts[3])
                 return self.send(j) if j else self.send({"error": "no such model"}, code=404)
             if parts[0] == "tex" and len(parts) == 3:
-                png = texture_png(int(parts[1]), parts[2].removesuffix(".png"))
+                png = texture_png(int(parts[1]), parts[2].removesuffix(".png"), q.get("opaque") == "1")
                 return self.send(png, "image/png") if png else self.send(b"", code=404)
         except Exception as e:                           # shown in the page, not a dead server
             import traceback
@@ -272,6 +423,10 @@ def _do_post(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if u.path.strip("/") == "api/camp":
             return self.send(camp_save(body))
+        if u.path.strip("/") == "api/land":
+            return self.send(land_save(body))
+        if u.path.strip("/") == "api/freeze":
+            return self.send(land_freeze(body))
     except Exception as e:
         import traceback
         return self.send({"error": f"{e}", "trace": traceback.format_exc()}, code=500)

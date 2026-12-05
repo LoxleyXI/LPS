@@ -180,11 +180,35 @@ python3 modules/outdoors/preview.py examples/zones/sand_coast.json previews/
 # parchment maps of a zone's lands
 python3 modules/outdoors/maps.py examples/zones/sand_coast.json maps/
 
-# the workbench (pieces and rock in the browser) and the camp editor (/camp: lay a town's camp by hand)
+# freeze a zone's lands: write what the seed laid (heights, tiles, props, camp) into the zone file,
+# so it builds without the layout search and stays the same whatever the generator learns later
+python3 modules/outdoors/freeze.py examples/zones/sand_coast.json
+
+# the workbench (pieces and rock in the browser), the camp editor (/camp: lay a town's camp by hand)
+# and the zone editor (/edit: a frozen land as it builds; move, turn, add and remove props and buildings)
 python3 modules/outdoors/workbench/server.py --zones path/to/zone/files
 ```
 
-A server's own zone files live in its own repo; `--zones` points the camp editor at them.
+A server's own zone files live in its own repo; `--zones` points the editors at them.
+
+### The zone editor
+
+A generated land is drawn from its seed: every build lays the same land again, so nothing on it can
+be moved by hand. Freezing writes what the seed laid into the zone file (corner heights, each tile's
+piece and turn, every prop, the camp), and from then on the zone is built from that, checked to give
+the same zone DAT as the seed did. The zone editor edits a frozen land.
+
+1. Start the workbench with `--zones`, open http://localhost:8765/edit?zone=NAME and pick a land.
+   A zone that isn't frozen yet offers **Freeze this zone** (a few minutes: the zone is laid twice).
+2. Click a prop, building, campfire or place to select it and drag it over the ground.
+   Q/E turn it, R/F raise or lower a prop, G sets it on the ground, Ctrl+D copies, Delete removes,
+   Ctrl+Z undoes. **Add a prop** takes any of the land's source meshes; **Add a building** any of
+   the camp's buildings.
+3. Save (Ctrl+S) writes the land back into the zone file. Rebuild the zone to see it in game.
+
+The page takes `&land=N` and `&cam=x,y,z,tx,ty,tz` (camera and the point it looks at) to open a
+view directly. Lands on a city map, with sea tiles or with towns other than a camp can't be frozen
+yet; `freeze.py --unfreeze` puts a land back on its seed.
 
 ## LPS Studio
 

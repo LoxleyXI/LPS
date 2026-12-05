@@ -91,7 +91,7 @@ function build(json) {
     geo.setIndex(p.idx);
     // opaque, as the game draws a part without its blend flag: FFXI's alpha channel is not
     // transparency on an opaque part (ron_kab0 is 95% alpha 0)
-    const mat = new THREE.MeshBasicMaterial({ map: texture(p.zone, p.texture), vertexColors: true,
+    const mat = new THREE.MeshBasicMaterial({ map: p.texture ? texture(p.zone, p.texture) : null, vertexColors: true,
                                               wireframe: ui.wire.checked, side: THREE.FrontSide });
     g.add(new THREE.Mesh(geo, mat));
     if (ui.backs.checked) g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff2020, side: THREE.BackSide })));

@@ -95,7 +95,7 @@ function meshOf(json) {
     p.col.forEach((c, i) => { col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c; });
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setIndex(p.idx);
-    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: texture(p.zone, p.texture), vertexColors: true,
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: p.texture ? texture(p.zone, p.texture) : null, vertexColors: true,
                                                                 alphaTest: 0.3, side: THREE.DoubleSide })));
   }
   return g;
@@ -230,7 +230,6 @@ async function load() {
   fire.geometry.translate(0, 1.5, 0); root.add(fire);
   objects.push({ kind: 'fire', obj: fire, tag: makeTag('Campfire') });
   D.camp.spots.forEach((s, k) => {
-    if (k >= D.places) return;                       // past the server's places: townsfolk spots, unused
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 2.2, 10), new THREE.MeshBasicMaterial({ color: k === 0 ? 0x40c0ff : 0xe0e060 }));
     m.geometry.translate(0, 1.1, 0); root.add(m);
     objects.push({ kind: 'spot', index: k, obj: m, tag: makeTag(D.roles[k] || `Place ${k}`) });
@@ -301,7 +300,7 @@ function showSelection() {
     t += `\nfacing ${Math.round(D.camp.houses[selected.index].yaw * 180 / Math.PI) % 360} degrees`;
     t += `\nground under it rises ${selected.rise.toFixed(1)} yalms` + (selected.bad ? '\nON A ROAD OR TOUCHING ANOTHER' : '');
   }
-  t += `\n!pos ${w[0].toFixed(3)} ${(-p.y).toFixed(3)} ${w[1].toFixed(3)} 420`;
+  t += `\n!pos ${w[0].toFixed(3)} ${(-p.y).toFixed(3)} ${w[1].toFixed(3)}${D.zone_id ? ' ' + D.zone_id : ''}`;
   $('sel').textContent = t;
 }
 
@@ -314,7 +313,6 @@ async function reloadKeepingEdits() {
   fire.geometry.translate(0, 1.5, 0); root.add(fire);
   objects.push({ kind: 'fire', obj: fire, tag: makeTag('Campfire') });
   keep.camp.spots.forEach((s, k) => {
-    if (k >= keep.places) return;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 2.2, 10), new THREE.MeshBasicMaterial({ color: k === 0 ? 0x40c0ff : 0xe0e060 }));
     m.geometry.translate(0, 1.1, 0); root.add(m);
     objects.push({ kind: 'spot', index: k, obj: m, tag: makeTag(keep.roles[k] || `Place ${k}`) });

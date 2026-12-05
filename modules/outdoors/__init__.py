@@ -16,7 +16,11 @@ floors in fixed height steps. This lays a new zone from a source zone's kit:
     assemble.py objects, collision (houses as boxes, fences round the map and its cliff tops),
                 our own pieces laid as the zone's geometry, the sea
     zone.py     generate(): all of it into a zone DAT
-    workbench/  our pieces in the browser beside any source model (python3 workbench/server.py)
+    frozen.py   a land laid once and kept in its zone file ("frozen": heights, tiles, props), built
+                as kept instead of from its seed; freeze.py writes it
+    workbench/  the browser tools (python3 workbench/server.py --zones DIR): our pieces beside any
+                source model (/), the camp editor (/camp) and the zone editor (/edit: a frozen
+                land as it builds, its props and camp moved, turned, added and removed)
 
 Zone files (zones/<name>.json) are zones.json entries with an "outdoor" block:
 
@@ -25,6 +29,9 @@ Zone files (zones/<name>.json) are zones.json entries with an "outdoor" block:
                             "draw": 400, "overlay": "ffxi-hd"}}]}
 
     python3 modules/outdoors/build.py examples/zones/sand_coast.json --out /tmp/411.DAT [--install]
+
+A land's "camp_roles" (a list of names) labels its camp's places in the editors, in order;
+labels only, nothing is built from them.
 
 Nothing is shipped: the tiles, props and effects are the player's own copy of the source zone,
 placed anew. The writer, tile reader, textures, borrowing and installing are zonekit's; every

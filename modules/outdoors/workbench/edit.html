@@ -1,0 +1,516 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Zone editor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16181c; color: #d8dce2; font: 13px system-ui, sans-serif; overflow: hidden; }
+  #ui { position: absolute; top: 10px; left: 10px; background: rgba(20, 22, 26, 0.92); padding: 10px 12px; border-radius: 6px; width: 280px; max-height: calc(100% - 40px); overflow-y: auto; }
+  #ui h1 { font-size: 14px; margin: 0 0 8px; }
+  #ui label { display: block; margin: 5px 0; }
+  #ui select, #ui input[type=text] { width: 100%; box-sizing: border-box; background: #22252b; color: #d8dce2; border: 1px solid #3a3f47; padding: 3px; }
+  #ui button { margin: 6px 4px 0 0; background: #2d323a; color: #d8dce2; border: 1px solid #3a3f47; padding: 4px 8px; cursor: pointer; }
+  #ui button.main { background: #2f5a3a; border-color: #3f7a4e; }
+  #ui .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+  #ui .row label { display: inline; margin: 0; }
+  #sel, #status { margin-top: 8px; color: #b8c0ca; white-space: pre-wrap; }
+  #err { color: #ff8a80; white-space: pre-wrap; margin-top: 6px; }
+  #help { position: absolute; bottom: 10px; left: 10px; background: rgba(20, 22, 26, 0.85); padding: 8px 10px; border-radius: 6px; color: #9aa3ad; line-height: 1.5; }
+  .tag { position: absolute; transform: translate(-50%, -130%); background: rgba(10, 12, 14, 0.75); color: #fff; padding: 1px 5px; border-radius: 3px; font-size: 11px; pointer-events: none; white-space: nowrap; }
+  .tag.selected { background: #b5651d; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <h1>Zone editor</h1>
+  <label>Zone file <input type="text" id="zone" placeholder="zone file name"></label>
+  <label>Land <select id="land"></select></label>
+  <button id="load">Load</button>
+  <button id="freeze" style="display:none">Freeze this zone</button>
+  <div class="row">
+    <label><input type="checkbox" id="showTiles" checked> Tiles</label>
+    <label><input type="checkbox" id="showProps" checked> Props</label>
+    <label><input type="checkbox" id="showCamp" checked> Camp</label>
+    <label><input type="checkbox" id="showTags" checked> Labels</label>
+  </div>
+  <label>Add a prop <input type="text" id="propName" list="propList" placeholder="mesh name"></label>
+  <datalist id="propList"></datalist>
+  <button id="addProp">Add at centre</button>
+  <label>Add a building <select id="tpl"></select></label>
+  <button id="addHouse">Add at centre</button>
+  <div>
+    <button id="save" class="main">Save</button>
+    <button id="undo">Undo</button>
+  </div>
+  <div id="sel"></div>
+  <div id="status"></div>
+  <div id="err"></div>
+</div>
+<div id="help">
+  Click a prop, building, the fire or a place to select it; drag it over the ground to move it. Esc: deselect.<br>
+  Q / E: turn (shift: finer). R / F: raise / lower a prop (shift: finer). G: set a prop on the ground.<br>
+  Ctrl+D: copy. Delete: remove. Ctrl+Z: undo. Ctrl+S: save. H: hide this help.<br>
+  Mouse: orbit (left on empty ground), pan (right), zoom (wheel). Double-click the ground to look there.<br>
+  Save writes into the zone file's frozen land; rebuild the zone (build.py) to see it in game.
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7d98ae);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 8000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.screenSpacePanning = false;
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// ---- models, textured from the player's own files, one geometry per part shared by every copy ----
+const texCache = {}, modelCache = {}, partCache = {};
+function texture(zone, name, opaque) {
+  const key = zone + '/' + name + (opaque ? '/o' : '');
+  if (!texCache[key]) {
+    const t = new THREE.TextureLoader().load(`/tex/${zone}/${name}.png${opaque ? '?opaque=1' : ''}`);
+    t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+    texCache[key] = t;
+  }
+  return texCache[key];
+}
+async function get(url, opts) {
+  const r = await fetch(url, opts);
+  const j = await r.json();
+  if (j.error) { const e = new Error(j.error + (j.trace ? '\n' + j.trace : '')); e.data = j; throw e; }
+  return j;
+}
+function model(zone, short) {
+  const key = zone + '/' + short;
+  if (!modelCache[key]) modelCache[key] = get(`/api/model/${zone}/${short}`).catch(() => null);
+  return modelCache[key];
+}
+function parts(zone, short, json) {
+  const key = zone + '/' + short;
+  if (!partCache[key]) {
+    partCache[key] = json.parts.map(p => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(p.pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(p.uv, 2));
+      // vertex alpha (sent only where it varies) blends a layer over the one under it: the ground's
+      // patches of another texture fading in at their edges
+      const blend = !!p.alpha, n = blend ? 4 : 3;
+      const col = new Float32Array(p.col.length * n);
+      p.col.forEach((c, i) => {
+        if (p.rgb) { col[i * n] = p.rgb[i * 3]; col[i * n + 1] = p.rgb[i * 3 + 1]; col[i * n + 2] = p.rgb[i * 3 + 2]; }
+        else col[i * n] = col[i * n + 1] = col[i * n + 2] = c;
+        if (blend) col[i * n + 3] = p.alpha[i];
+      });
+      geo.setAttribute('color', new THREE.BufferAttribute(col, n));
+      geo.setIndex(p.idx);
+      geo.computeBoundingBox(); geo.computeBoundingSphere();
+      // the client's alpha pass is for meshes named with a leading underscore (leaves, cut-outs);
+      // the rest are opaque (a ground texture's alpha is not a hole)
+      const cut = short.startsWith('_');
+      const mat = new THREE.MeshBasicMaterial({ map: p.texture ? texture(p.zone, p.texture, !cut && !blend) : null, vertexColors: true,
+                                                alphaTest: cut ? 0.3 : 0, side: THREE.DoubleSide });
+      if (blend && !cut) {
+        mat.transparent = true; mat.depthWrite = false;
+        mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
+      }
+      return { geo, mat, blend: blend && !cut };
+    });
+  }
+  return partCache[key];
+}
+async function instance(zone, short) {
+  const j = await model(zone, short);
+  const g = new THREE.Group();
+  if (!j) {                                           // a model the server can't find: a red box
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshBasicMaterial({ color: 0xff2020 })));
+    return g;
+  }
+  for (const { geo, mat, blend } of parts(zone, short, j)) {
+    const m = new THREE.Mesh(geo, mat);
+    if (blend) m.renderOrder = 1;                     // after the ground it lies on
+    g.add(m);
+  }
+  return g;
+}
+async function pool(items, n, fn) {                   // n at a time
+  let k = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (k < items.length) { const i = k++; await fn(items[i], i); } }));
+}
+
+// ---- state ----
+let D = null;                                         // the land from the server; its props and camp are edited in place
+let root = new THREE.Group(); scene.add(root);
+let tileGroup, propGroup, campGroup;
+const objects = [];                                   // { kind: 'prop'|'house'|'fire'|'spot', index, obj, tag }
+let selected = null, boxHelper = null, dirty = 0;
+const undoStack = [];
+
+function snapshot() { undoStack.push(JSON.stringify({ props: D.props, camp: D.camp })); if (undoStack.length > 200) undoStack.shift(); }
+function changed() { dirty++; showStatus(); }
+
+const down = new THREE.Raycaster();
+function heightAt(x, z) {                             // the laid tiles' top under (x, z)
+  down.set(new THREE.Vector3(x, 2000, z), new THREE.Vector3(0, -1, 0));
+  const hit = down.intersectObject(tileGroup, true)[0];
+  return hit ? hit.point.y : null;
+}
+const roadCells = () => new Set(Object.values(D.roads).flat().map(([i, j]) => i + ',' + j));
+let roads = new Set();
+const isRoad = (x, z) => roads.has(Math.floor(x / D.tile) + ',' + Math.floor(z / D.tile));
+
+function makeTag(text) {
+  const el = document.createElement('div'); el.className = 'tag'; el.textContent = text; document.body.appendChild(el);
+  el.style.display = 'none'; return el;
+}
+
+// a prop: [mesh, x, y (FFXI, down), z, yaw, sx, sy, sz, solid]
+function placeProp(o) {
+  const p = D.props[o.index];
+  o.obj.position.set(p[1], -p[2], p[3]); o.obj.rotation.set(0, p[4], 0); o.obj.scale.set(p[5], p[6], p[7]);
+}
+
+// a building of the camp, as the build lays it: on the lowest ground under its footprint, less its sink
+const tplOf = h => D.templates.find(t => t.anchor === h.anchor && t.variant === h.variant) || D.templates.find(t => t.anchor === h.anchor);
+function footprint(tpl, yaw, x, z) {
+  const [bx0, bz0, bx1, bz1] = tpl.box;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [[bx0, bz0], [bx1, bz0], [bx1, bz1], [bx0, bz1]].map(([a, b]) => [x + c * a + s * b, z - s * a + c * b]);
+}
+async function houseObject(h) {
+  const tpl = tplOf(h);
+  const g = new THREE.Group();
+  if (!tpl) return g;
+  for (const [short, dyaw, scale, off] of tpl.parts) {
+    const p = await instance(tpl.zone, short);
+    p.rotation.y = dyaw; p.scale.set(scale[0], scale[1], scale[2]); p.position.set(off[0], -off[1], off[2]);
+    g.add(p);
+  }
+  return g;
+}
+function placeHouse(o) {
+  const h = D.camp.houses[o.index], tpl = tplOf(h);
+  if (!tpl) return;
+  const pts = footprint(tpl, h.yaw, h.x, h.z);
+  let lo = Infinity;
+  for (let a = 0; a <= 5; a++) for (let b = 0; b <= 5; b++) {
+    const x = pts[0][0] + (pts[1][0] - pts[0][0]) * a / 5 + (pts[3][0] - pts[0][0]) * b / 5;
+    const z = pts[0][1] + (pts[1][1] - pts[0][1]) * a / 5 + (pts[3][1] - pts[0][1]) * b / 5;
+    const y = heightAt(x, z); if (y !== null) lo = Math.min(lo, y);
+  }
+  if (!isFinite(lo)) lo = 0;
+  o.obj.position.set(h.x, lo - tpl.sink, h.z);
+  o.obj.rotation.y = h.yaw;
+  o.bad = pts.some(([x, z]) => isRoad(x, z)) || isRoad(h.x, h.z);
+}
+function placeMarker(o) {
+  const [x, z] = o.kind === 'fire' ? D.camp.fire : D.camp.spots[o.index];
+  o.obj.position.set(x, heightAt(x, z) ?? 0, z);
+}
+function place(o) { ({ prop: placeProp, house: placeHouse, fire: placeMarker, spot: placeMarker })[o.kind](o); }
+
+function marker(color, cone) {
+  const m = new THREE.Mesh(cone ? new THREE.ConeGeometry(1.4, 3, 12) : new THREE.CylinderGeometry(0.7, 0.7, 2.2, 10),
+                           new THREE.MeshBasicMaterial({ color }));
+  m.geometry.translate(0, cone ? 1.5 : 1.1, 0); return m;
+}
+
+async function buildCamp() {
+  for (const o of objects.filter(o => o.kind !== 'prop')) { o.tag && o.tag.remove(); }
+  for (let k = objects.length - 1; k >= 0; k--) if (objects[k].kind !== 'prop') objects.splice(k, 1);
+  root.remove(campGroup); campGroup = new THREE.Group(); root.add(campGroup);
+  campGroup.visible = $('showCamp').checked;
+  if (!D.camp) return;
+  const fire = marker(0xff7a1a, true); campGroup.add(fire);
+  objects.push({ kind: 'fire', obj: fire, tag: makeTag('Campfire') });
+  D.camp.spots.forEach((s, k) => {
+    const m = marker(k === 0 ? 0x40c0ff : 0xe0e060); campGroup.add(m);
+    objects.push({ kind: 'spot', index: k, obj: m, tag: makeTag(D.roles[k] || `Place ${k}`) });
+  });
+  for (let k = 0; k < D.camp.houses.length; k++) {
+    const obj = await houseObject(D.camp.houses[k]); campGroup.add(obj);
+    objects.push({ kind: 'house', index: k, obj, tag: makeTag(D.camp.houses[k].anchor) });
+  }
+}
+
+async function buildProps() {
+  for (let k = objects.length - 1; k >= 0; k--) if (objects[k].kind === 'prop') objects.splice(k, 1);
+  root.remove(propGroup); propGroup = new THREE.Group(); root.add(propGroup);
+  propGroup.visible = $('showProps').checked;
+  const made = new Array(D.props.length);
+  await pool(D.props.map((p, k) => k), 12, async k => { made[k] = await instance(D.home, D.props[k][0]); if (buildProps.onOne) buildProps.onOne(); });
+  made.forEach((obj, k) => { propGroup.add(obj); objects.push({ kind: 'prop', index: k, obj }); });
+}
+
+function refreshAll() {
+  for (const o of objects) place(o);
+  showSelection();
+}
+
+async function load(keepCamera) {
+  $('err').textContent = '';
+  const t0 = performance.now();
+  $('status').textContent = 'Loading...';
+  try {
+    D = await get(`/api/land?zone=${encodeURIComponent($('zone').value)}&land=${$('land').value || 0}`);
+  } catch (e) {
+    if (e.data && e.data.lands) fillLands(e.data.lands, +($('land').value || 0));
+    $('freeze').style.display = e.data && e.data.unfrozen ? '' : 'none';
+    $('err').textContent = String(e.message); $('status').textContent = ''; return;
+  }
+  $('freeze').style.display = 'none';
+  localStorage.setItem('editZone', D.zone);
+  fillLands(D.lands, D.land);
+  $('propList').innerHTML = D.props_avail.map(n => `<option value="${n}">`).join('');
+  $('tpl').innerHTML = D.templates.map((t, i) => `<option value="${i}">${t.anchor} #${t.variant}</option>`).join('');
+  for (const o of objects) o.tag && o.tag.remove();
+  objects.length = 0; selected = null; undoStack.length = 0; dirty = 0;
+  if (boxHelper) { scene.remove(boxHelper); boxHelper = null; }
+  scene.remove(root); root = new THREE.Group(); scene.add(root);
+  roads = roadCells();
+
+  // the tiles: [i, j, mesh, turn, mirrored, base]
+  tileGroup = new THREE.Group(); root.add(tileGroup);
+  tileGroup.visible = $('showTiles').checked;
+  let done = 0;
+  const tick = setInterval(() => { $('status').textContent = `Loading ${done} of ${D.tiles.length + D.props.length} pieces...`; }, 200);
+  await pool(D.tiles, 12, async ([i, j, name, turn, mirror, base]) => {
+    done++;
+    const g = await instance(D.home, name);
+    g.position.set((i + 0.5) * D.tile, base, (j + 0.5) * D.tile);
+    g.rotation.y = turn * Math.PI / 2; g.scale.set(mirror ? -1 : 1, 1, 1);
+    g.userData.tile = [i, j];
+    tileGroup.add(g);
+  });
+  tileGroup.updateMatrixWorld(true);
+  if (D.sea !== null) {                               // a coast's still sea, as the build lays it
+    const [W, Dd] = D.size, m = 400;
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(W * D.tile + 2 * m, Dd * D.tile + 2 * m),
+                               new THREE.MeshBasicMaterial({ color: 0x2c6f8f, transparent: true, opacity: 0.75, depthWrite: false }));
+    sea.rotation.x = -Math.PI / 2; sea.position.set(W * D.tile / 2, D.sea, Dd * D.tile / 2); sea.renderOrder = 2;
+    root.add(sea);
+  }
+  buildProps.onOne = () => done++;
+  await buildProps();
+  buildProps.onOne = null;
+  clearInterval(tick);
+  await buildCamp();
+  refreshAll();
+  const cam = new URLSearchParams(location.search).get('cam');
+  if (!keepCamera && cam && !load.usedCam) {         // ?cam=x,y,z,tx,ty,tz (a view to come back to)
+    load.usedCam = true;
+    const c = cam.split(',').map(Number);
+    camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3], c[4], c[5]); controls.update();
+  } else if (!keepCamera) {
+    const [W, Dd] = D.size, cx = W * D.tile / 2, cz = Dd * D.tile / 2;
+    const fx = D.camp ? D.camp.fire[0] : cx, fz = D.camp ? D.camp.fire[1] : cz, fy = heightAt(fx, fz) ?? 0;
+    camera.position.set(fx - 120, fy + 160, fz - 160); controls.target.set(fx, fy, fz); controls.update();
+  }
+  showStatus(`${D.tiles.length} tiles, ${D.props.length} props loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s` +
+             (D.compound ? '\nThis kit lays compound tiles: each is drawn by its first mesh only.' : ''));
+}
+function fillLands(names, k) {
+  if ($('land').options.length !== names.length) $('land').innerHTML = names.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+  $('land').value = k;
+}
+function showStatus(extra) {
+  if (extra) showStatus.last = extra;
+  $('status').textContent = `${D ? D.name : ''}${dirty ? `: ${dirty} unsaved change${dirty > 1 ? 's' : ''}` : ''}\n${showStatus.last || ''}`;
+}
+
+// ---- picking and dragging ----
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let dragging = null, dragDy = 0, dragged = false;
+function pick(e) { mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, camera); }
+function objectAt(e) {
+  pick(e);
+  const targets = [];
+  if (propGroup.visible) targets.push(propGroup);
+  if (campGroup.visible) targets.push(campGroup);
+  const hits = ray.intersectObjects(targets, true);
+  for (const h of hits) {
+    let n = h.object;
+    while (n && !objects.some(o => o.obj === n)) n = n.parent;
+    if (n) return objects.find(o => o.obj === n);
+  }
+  return null;
+}
+function groundAt(e) { pick(e); const hit = ray.intersectObject(tileGroup, true)[0]; return hit ? hit.point : null; }
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const o = objectAt(e);
+  if (!o) return;
+  select(o); dragging = o; dragged = false; controls.enabled = false;
+  if (o.kind === 'prop') {                          // keep its height over the ground as it moves
+    const p = D.props[o.index], g = heightAt(p[1], p[3]);
+    dragDy = g === null ? 0 : -p[2] - g;
+  }
+});
+addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const p = groundAt(e);
+  if (!p) return;
+  if (!dragged) { snapshot(); dragged = true; }
+  if (dragging.kind === 'prop') { const q = D.props[dragging.index]; q[1] = p.x; q[3] = p.z; q[2] = -(p.y + dragDy); }
+  else if (dragging.kind === 'house') { D.camp.houses[dragging.index].x = p.x; D.camp.houses[dragging.index].z = p.z; }
+  else if (dragging.kind === 'fire') D.camp.fire = [p.x, p.z];
+  else D.camp.spots[dragging.index] = [p.x, p.z];
+  place(dragging); showSelection();
+});
+addEventListener('pointerup', () => { if (dragging && dragged) changed(); dragging = null; controls.enabled = true; });
+renderer.domElement.addEventListener('dblclick', e => {
+  const p = groundAt(e); if (!p) return;
+  const d = new THREE.Vector3().subVectors(camera.position, controls.target);
+  controls.target.copy(p); camera.position.copy(p).add(d); controls.update();
+});
+
+function select(o) { selected = o; showSelection(); }
+async function rebuild(kind) {                        // after adding or removing: the objects again from D
+  const was = selected && { kind: selected.kind, index: selected.index };
+  selected = null;
+  if (kind === 'prop') await buildProps(); else await buildCamp();
+  refreshAll();
+  return was;
+}
+
+addEventListener('keydown', async e => {
+  if (e.target.tagName === 'INPUT' || !D) return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); save(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); undo(); return; }
+  if (k === 'h') { $('help').style.display = $('help').style.display === 'none' ? '' : 'none'; return; }
+  if (k === 'escape') { selected = null; showSelection(); return; }
+  if (!selected) return;
+  const o = selected;
+  if (k === 'g' && o.kind === 'prop') {
+    const p = D.props[o.index], g = heightAt(p[1], p[3]);
+    if (g !== null) { snapshot(); p[2] = -g; place(o); showSelection(); changed(); }
+  }
+  if (k === 'q' || k === 'e') {
+    snapshot();
+    const step = (e.shiftKey ? 5 : 15) * Math.PI / 180 * (k === 'q' ? 1 : -1);
+    if (o.kind === 'prop') D.props[o.index][4] += step;
+    else if (o.kind === 'house') D.camp.houses[o.index].yaw += step;
+    else { undoStack.pop(); return; }
+    place(o); showSelection(); changed();
+  }
+  if ((k === 'r' || k === 'f') && o.kind === 'prop') {
+    snapshot(); D.props[o.index][2] += (k === 'r' ? -1 : 1) * (e.shiftKey ? 0.05 : 0.25);
+    place(o); showSelection(); changed();
+  }
+  if ((e.ctrlKey || e.metaKey) && k === 'd' && o.kind !== 'fire' && o.kind !== 'spot') {
+    e.preventDefault(); snapshot();
+    if (o.kind === 'prop') { const p = [...D.props[o.index]]; p[1] += 4; p[3] += 4; D.props.push(p); await rebuild('prop'); select(objects.find(x => x.kind === 'prop' && x.index === D.props.length - 1)); }
+    else { const h = { ...D.camp.houses[o.index] }; h.x += 16; D.camp.houses.push(h); await rebuild('house'); select(objects.find(x => x.kind === 'house' && x.index === D.camp.houses.length - 1)); }
+    changed();
+  }
+  if ((k === 'delete' || k === 'backspace') && (o.kind === 'prop' || o.kind === 'house')) {
+    snapshot();
+    if (o.kind === 'prop') { D.props.splice(o.index, 1); await rebuild('prop'); }
+    else { D.camp.houses.splice(o.index, 1); await rebuild('house'); }
+    selected = null; showSelection(); changed();
+  }
+});
+
+async function undo() {
+  if (!undoStack.length) return;
+  const s = JSON.parse(undoStack.pop());
+  const propsChanged = s.props.length !== D.props.length, campChanged = JSON.stringify(s.camp) !== JSON.stringify(D.camp);
+  const housesChanged = D.camp && s.camp && s.camp.houses.length !== D.camp.houses.length;
+  D.props = s.props; D.camp = s.camp;
+  selected = null;
+  if (propsChanged) await buildProps();
+  if (housesChanged) await buildCamp();
+  refreshAll(); dirty = Math.max(0, dirty - 1); showStatus();
+}
+
+function showSelection() {
+  for (const o of objects) o.tag && o.tag.classList.toggle('selected', o === selected);
+  if (boxHelper) { scene.remove(boxHelper); boxHelper = null; }
+  if (!selected) { $('sel').textContent = ''; return; }
+  boxHelper = new THREE.BoxHelper(selected.obj, selected.bad ? 0xff3030 : 0xffb030); scene.add(boxHelper);
+  const p = selected.obj.position, w = [p.x + D.shift[0], p.z + D.shift[2]];
+  let t;
+  if (selected.kind === 'prop') { const q = D.props[selected.index]; t = `${q[0]}${q[8] ? ' (solid)' : ''}\nfacing ${Math.round(q[4] * 180 / Math.PI) % 360} degrees`; }
+  else if (selected.kind === 'house') { const h = D.camp.houses[selected.index]; t = `${h.anchor} #${h.variant}\nfacing ${Math.round(h.yaw * 180 / Math.PI) % 360} degrees${selected.bad ? '\nON A ROAD' : ''}`; }
+  else t = selected.kind === 'fire' ? 'Campfire' : (D.roles[selected.index] || `Place ${selected.index}`);
+  t += `\n!pos ${w[0].toFixed(3)} ${(-p.y).toFixed(3)} ${w[1].toFixed(3)}${D.zone_id ? ' ' + D.zone_id : ''}`;
+  $('sel').textContent = t;
+}
+
+$('addProp').onclick = async () => {
+  if (!D) return;
+  const name = $('propName').value.trim();
+  if (!D.props_avail.includes(name)) { $('err').textContent = `no mesh named ${name} in this land's zone`; return; }
+  $('err').textContent = '';
+  snapshot();
+  const t = controls.target, g = heightAt(t.x, t.z) ?? t.y;
+  D.props.push([name, t.x, -g, t.z, 0, 1, 1, 1, false]);
+  await rebuild('prop'); select(objects.find(x => x.kind === 'prop' && x.index === D.props.length - 1)); changed();
+};
+$('addHouse').onclick = async () => {
+  if (!D || !D.camp) { $('err').textContent = 'this land has no camp'; return; }
+  const t = D.templates[+$('tpl').value];
+  snapshot();
+  D.camp.houses.push({ anchor: t.anchor, variant: t.variant, x: controls.target.x, z: controls.target.z, yaw: 0 });
+  await rebuild('house'); select(objects.find(x => x.kind === 'house' && x.index === D.camp.houses.length - 1)); changed();
+};
+async function save() {
+  if (!D) return;
+  try {
+    const r = await get('/api/land', { method: 'POST', body: JSON.stringify({ zone: D.zone, land: D.land, props: D.props, camp: D.camp }) });
+    dirty = 0; showStatus(`Saved ${r.props} props to ${r.saved}. Rebuild the zone to see it in game.`);
+  } catch (e) { $('err').textContent = String(e.message); }
+}
+$('save').onclick = save;
+$('freeze').onclick = async () => {
+  if (!confirm('Freeze every land of this zone from its seed? It takes a few minutes, and the zone file is only written if the frozen lands build the same zone.')) return;
+  $('freeze').disabled = true; $('err').textContent = '';
+  const t0 = Date.now();
+  const tick = setInterval(() => { $('status').textContent = `Freezing (laying the zone twice)... ${Math.round((Date.now() - t0) / 1000)} s`; }, 500);
+  try {
+    const r = await get('/api/freeze', { method: 'POST', body: JSON.stringify({ zone: $('zone').value }) });
+    clearInterval(tick); $('freeze').disabled = false; $('status').textContent = r.log.join('\n');
+    load();
+  } catch (e) { clearInterval(tick); $('freeze').disabled = false; $('err').textContent = String(e.message); $('status').textContent = ''; }
+};
+$('undo').onclick = undo;
+$('load').onclick = () => load();
+$('land').onchange = () => { if (dirty && !confirm('Leave this land without saving?')) return; load(); };
+for (const [id, grp] of [['showTiles', () => tileGroup], ['showProps', () => propGroup], ['showCamp', () => campGroup]])
+  $(id).onchange = () => { const g = grp(); if (g) g.visible = $(id).checked; };
+addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+// labels follow their objects on screen
+const v = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+  const show = $('showTags').checked && campGroup && campGroup.visible;
+  for (const o of objects) {
+    if (!o.tag) continue;
+    if (!show) { o.tag.style.display = 'none'; continue; }
+    v.copy(o.obj.position); v.y += o.kind === 'house' ? 10 : 3; v.project(camera);
+    const vis = v.z < 1 && camera.position.distanceTo(o.obj.position) < 400;
+    o.tag.style.display = vis ? '' : 'none';
+    o.tag.style.left = `${(v.x + 1) / 2 * innerWidth}px`; o.tag.style.top = `${(1 - v.y) / 2 * innerHeight}px`;
+  }
+});
+const q = new URLSearchParams(location.search);
+$('zone').value = q.get('zone') || localStorage.getItem('editZone') || '';
+if (q.get('land')) { $('land').innerHTML = `<option value="${q.get('land')}"></option>`; $('land').value = q.get('land'); }
+if ($('zone').value) load();
+</script>
+</body>
+</html>
