@@ -333,15 +333,40 @@ def _land(entry, k):
             "camp": camp, "templates": _templates(block, home) if camp else [], "roles": _roles(spec, block, k)}
 
 
+def zone_props(zid):
+    """A zone's meshes a prop can be (not its land tiles), by name: for the editor's Add."""
+    from zonekit import tiles as T
+    key = ("props", zid)
+    if key not in _cache:
+        tris, _, _ = _source(zid)
+        tiles = {_name(n) for n, t in tris.items() if T.is_tile(t)}
+        _cache[key] = sorted(n for n in zone_meshes(zid) if n not in tiles)
+    return _cache[key]
+
+
+def _zone_names():
+    """{zone id: a name}: the kits' source zones by their kit names (the client's own zone names
+    aren't read here)."""
+    import outdoors
+    out = {}
+    for path in sorted((Path(outdoors.__file__).parent / "kits").glob("*.json")):
+        try:
+            out.setdefault(outdoors.kit.config(path.stem)["from"], path.stem.replace("_", " ").title())
+        except (KeyError, ValueError, OSError):
+            continue
+    return out
+
+
 def zone_json(q):
     """A whole outdoor zone for the editor (edit.html): every land, and the zone's bookmarks."""
     from zonekit import tiles as T
     zone = q["zone"]
     entry = json.loads(_zone_path(zone).read_text())["zones"][0]
     lands = [_land(entry, k) for k in range(len(_lands(entry["outdoor"])))]
+    editor = entry.get("editor") or {}
     return {"zone": zone, "name": entry.get("name", zone), "zone_id": entry.get("zone_id"), "tile": T.TILE,
-            "lands": lands, "frozen": all(l["frozen"] for l in lands),
-            "bookmarks": (entry.get("editor") or {}).get("bookmarks", [])}
+            "lands": lands, "frozen": all(l["frozen"] for l in lands), "bookmarks": editor.get("bookmarks", []),
+            "prop_zones": editor.get("prop_zones", []), "zone_names": {str(k): v for k, v in _zone_names().items()}}
 
 
 _kits = {}
@@ -441,7 +466,8 @@ def zone_save(body):
                 raise ValueError("ground is the wrong size")
             block["frozen"]["ground"] = [[None if h is None else float(h) for h in col] for col in g]
         if "props" in land:
-            block["frozen"]["props"] = [[str(p[0]), *(float(v) for v in p[1:8]), bool(p[8])] for p in land["props"]]
+            block["frozen"]["props"] = [[str(p[0]), *(float(v) for v in p[1:8]), bool(p[8])] + ([int(p[9])] if len(p) > 9 and p[9] else [])
+                                        for p in land["props"]]
         c = land.get("camp")
         if c:
             block["buildings"]["town"]["fixed"] = {
@@ -450,6 +476,14 @@ def zone_save(body):
                             "z": float(h["z"]), "yaw": float(h["yaw"])} for h in c["houses"]],
                 "spots": [[float(p[0]), float(p[1])] + ([float(p[2])] if len(p) > 2 and p[2] is not None else [])
                           for p in c["spots"]]}
+    if "prop_zones" in body:                          # the zones Add offers props from, beside each land's own
+        zones = sorted({int(z) for z in body["prop_zones"]})
+        if zones:
+            entry.setdefault("editor", {})["prop_zones"] = zones
+        elif entry.get("editor"):
+            entry["editor"].pop("prop_zones", None)
+            if not entry["editor"]:
+                entry.pop("editor")
     if "bookmarks" in body:
         marks = [{"name": str(b["name"])[:40], "cam": [round(float(v), 2) for v in b["cam"][:6]]} for b in body["bookmarks"]]
         if marks:
@@ -509,6 +543,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(zones_list())
             if parts == ["api", "zone"]:
                 return self.send(zone_json(q))
+            if parts == ["api", "props"]:
+                return self.send({"zone": int(q["zone"]), "names": zone_props(int(q["zone"]))})
             if parts == ["api", "version"]:
                 return self.send({"version": ARCH.stat().st_mtime})
             if parts == ["api", "pieces"]:

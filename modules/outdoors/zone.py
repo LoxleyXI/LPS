@@ -193,7 +193,8 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
         props = P.place(placed, kit, rules, cfg, rng, obj_of)
         props = [p for p in props if not any(abs(p["pos"][0] - x) < r and abs(p["pos"][2] - z) < r for x, z, r in spans["keep_clear"])]
     else:
-        props = list(frozen_props)
+        props = [p for p in frozen_props if not p.get("zone")]
+    foreign = [p for p in (frozen_props or []) if p.get("zone")]   # props borrowed from other zones
     if mp and frozen_props is not None:
         raise ValueError("a frozen land over a city map isn't supported yet")
     if mp:
@@ -245,7 +246,7 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
             props = [p for p in props if not (i0 * TILE - 4 <= p["pos"][0] <= i1 * TILE + 4 and j0 * TILE - 4 <= p["pos"][2] <= j1 * TILE + 4)]
     if settings.get("_capture"):                         # for freeze.py: the land as laid, to keep
         from . import frozen as F
-        captured = F.capture(land, props)
+        captured = F.capture(land, props + foreign)
 
     # the way in (the first basin) sits on the origin; the grid keeps the source's alignment
     shift = np.round(np.array([-basins[0][0] * TILE, 0.0, -basins[0][1] * TILE]) / TILE) * TILE
@@ -316,6 +317,31 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
                  - spot.get("embed", 0.15) * float(up.max() - up.min()) * sc)
         scattered.append({"name": n16, "pos": (x - shift[0], -h, z - shift[2]), "yaw": spot.get("yaw", 0.0),
                           "scale": (-sc if spot.get("mirror") else sc, sc, sc), "solid": spot.get("solid", False)})
+    by_zone = {}
+    for p in foreign:
+        by_zone.setdefault(p["zone"], []).append(p)
+    for zid, ps in by_zone.items():                      # a frozen land's props from other zones
+        from zonekit import borrow
+        import caves
+        loaded, tex = borrow.load_kit(caves.zone_dat(zid).read_bytes(), sorted({p["name"] for p in ps}))
+        by_name = {piece["name16"].split(b"\0")[0].rstrip().decode("latin-1"): piece for piece in loaded.values()}
+        if settings.get("max_texture"):
+            from zonekit import textures as X
+            tex = {k: X.cap(v, settings["max_texture"]) for k, v in tex.items()}
+        for p in ps:
+            piece = by_name.get(p["name"])
+            if piece is None:
+                raise ValueError(f"frozen prop: zone {zid} has no mesh {p['name']}")
+            n16 = piece["name16"]
+            if n16 in kit["tris"]:
+                # a borrowed model named like one of the base zone's would be drawn as the base's own
+                print(f"  props: {p['name']} from zone {zid} left out, the base zone has a model of that name")
+                continue
+            if n16 not in borrowed["tris"]:
+                borrowed["tris"][n16] = piece["tris"]
+                borrowed["sections"] = borrowed["sections"] + [piece["section"]]
+            scattered.append({"name": n16, "pos": p["pos"], "yaw": p["yaw"], "scale": p["scale"], "solid": p["solid"]})
+        borrowed["textures"].update(tex)
     gr2 = None                                           # the laid ground, made when a set first needs it
     for st in settings.get("sets", []):                  # a group of another zone's objects, as they stand
         from zonekit import borrow

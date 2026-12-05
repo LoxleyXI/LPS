@@ -8,7 +8,10 @@ editor changes it from there.
                "basins": [[i, j, level]], "bays": [...], "nets": {"road": [[i, j]]},
                "slopes": [[i, j]], "crossings": [...], "patch": [[i, j]] or null, "skip": [[i, j]],
                "tiles": [[i, j, mesh, turn 0-3, mirrored, base]],
-               "props": [[mesh, x, y, z, yaw, sx, sy, sz, solid]]}
+               "props": [[mesh, x, y, z, yaw, sx, sy, sz, solid(, zone)]]}
+
+A prop's mesh is the land's own source zone's unless it names another zone (a tenth value, the
+zone id): such a prop is borrowed from that zone when the land is built.
 
 Positions are in the land's own frame (before the way in moves to the origin), FFXI's (y down),
 as generate() lays them. A camp is kept with it as the land's buildings.town.fixed.
@@ -45,7 +48,8 @@ def capture(land, props):
         "skip": [list(map(int, c)) for c in land["skip"]],
         "tiles": [[int(i), int(j), _name(c["name"]), _turn(c["rot"]), c["scale"][0] < 0, float(c["base"])]
                   for (i, j), c in land["placed"].items()],
-        "props": [[_name(p["name"]), *map(float, p["pos"]), float(p["yaw"]), *map(float, p["scale"]), bool(p["solid"])]
+        "props": [[p["name"] if isinstance(p["name"], str) else _name(p["name"]), *map(float, p["pos"]),
+                   float(p["yaw"]), *map(float, p["scale"]), bool(p["solid"])] + ([int(p["zone"])] if p.get("zone") else [])
                   for p in props],
     }
 
@@ -97,8 +101,14 @@ def restore(fr, kit):
                              f"{' mirrored' if mirror else ''} at {base}")
         placed[(int(i), int(j))] = c
     names = mesh_names(kit)
+    home = kit.get("from_zone")
     props = []
-    for name, x, y, z, yaw, sx, sy, sz, solid in fr["props"]:
+    for p in fr["props"]:
+        name, x, y, z, yaw, sx, sy, sz, solid = p[:9]
+        zone = p[9] if len(p) > 9 and p[9] != home else None
+        if zone is not None:                            # borrowed from another zone at build time
+            props.append({"name": name, "zone": int(zone), "pos": (x, y, z), "yaw": yaw, "scale": (sx, sy, sz), "solid": solid})
+            continue
         n16 = names.get(name)
         if n16 is None:
             raise ValueError(f"frozen prop: the kit has no mesh {name}")

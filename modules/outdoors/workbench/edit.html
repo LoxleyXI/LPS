@@ -44,8 +44,11 @@
 
   #add { top: 50px; right: 8px; width: 250px; max-height: calc(100% - 66px); display: flex; flex-direction: column; }
   #add .top { padding: 8px; border-bottom: 1px solid var(--line); }
-  #add .top input { width: 100%; }
-  #add .land { color: var(--dim); font-size: 11px; margin-top: 6px; }
+  #add .top { display: flex; flex-direction: column; gap: 6px; }
+  #add .top select, #add .top > input { width: 100%; }
+  #add form { display: flex; gap: 4px; }
+  #add form input { flex: 1; min-width: 0; }
+  #add form button { border-color: var(--line); }
   #add .list { overflow-y: auto; padding: 4px; }
   #add .list button { width: 100%; justify-content: flex-start; font-family: ui-monospace, monospace; font-size: 12px; }
 
@@ -61,7 +64,7 @@
   #build .row button { border-color: var(--line); flex: 1; justify-content: center; }
   #build .note { color: var(--dim); font-size: 12px; }
 
-  #inspect { left: 8px; bottom: 8px; width: 280px; padding: 10px; }
+  #inspect { left: 8px; bottom: 8px; width: 310px; padding: 10px; }
   #inspect .title { font-weight: 600; word-break: break-all; }
   #inspect .title.mesh { font-family: ui-monospace, monospace; }
   #inspect .sub { color: var(--dim); font-size: 12px; margin: 2px 0 8px; }
@@ -122,7 +125,11 @@
 <div id="marks" class="pop" hidden></div>
 
 <div id="add" class="pop" hidden>
-  <div class="top"><input type="text" id="search" placeholder="Search"><div class="land" id="addLand"></div></div>
+  <div class="top">
+    <select id="source" title="Source zone"></select>
+    <form id="sourceAdd"><input type="text" id="sourceId" placeholder="Zone id" inputmode="numeric"><button type="submit">Add</button></form>
+    <input type="text" id="search" placeholder="Search">
+  </div>
   <div class="list" id="addList"></div>
 </div>
 
@@ -183,6 +190,9 @@ const TEXT = {
   add: 'Add',
   copied: 'Copied',
   compound: 'Compound tiles: first mesh only',
+  zoneLabel: (z, name) => name ? `${name} (${z})` : `Zone ${z}`,
+  own: name => `${name}: own`,
+  badZone: 'No such zone',
   wall: 'Wall',
   solving: 'Solving',
   noFit: 'No tile fits',
@@ -296,7 +306,9 @@ let tileGroup = new THREE.Group();   // every land's tiles (and seas), each land
 const propGroups = [], campGroups = [];
 const objects = [];                  // { kind: 'prop'|'house'|'fire'|'spot', land, index, obj, tag }
 let selected = null, boxHelper = null;
-const dirtyLands = new Set(); let dirtyMarks = false, edits = 0;
+const dirtyLands = new Set(); let dirtyMarks = false, dirtySources = false, edits = 0;
+let addSource = null;                // the zone Add takes props from (null: the land's own)
+const propLists = {};                // zone id -> its prop meshes
 const undoStack = [];
 const layers = { tiles: true, props: true, camp: true, tags: true };
 let mode = 'objects', paint = null, cellSel = null, lastBuild = null, busy = false;
@@ -439,7 +451,7 @@ async function buildProps(l, onOne) {
   for (let k = objects.length - 1; k >= 0; k--) if (objects[k].kind === 'prop' && objects[k].land === l) objects.splice(k, 1);
   root.remove(propGroups[l]); const g = propGroups[l] = new THREE.Group(); g.visible = layers.props; root.add(g);
   const L = Z.lands[l], made = [];
-  await pool(L.props.map((p, k) => k), 12, async k => { made[k] = await instance(L.home, L.props[k][0]); onOne && onOne(); });
+  await pool(L.props.map((p, k) => k), 12, async k => { made[k] = await instance(L.props[k][9] || L.home, L.props[k][0]); onOne && onOne(); });
   made.forEach((obj, k) => { g.add(obj); const o = { kind: 'prop', land: l, index: k, obj }; objects.push(o); placeProp(o); });
 }
 async function buildCamp(l) {
@@ -609,7 +621,7 @@ function center(html) { $('center').innerHTML = html; $('center').hidden = !html
 function ready(on) { $('marksBtn').disabled = $('addBtn').disabled = $('buildBtn').disabled = !on; }
 function clearScene() {
   for (const o of objects) o.tag && o.tag.remove();
-  objects.length = 0; select(null); selectCell(null); undoStack.length = 0; dirtyLands.clear(); dirtyMarks = false; edits = 0; showDirty();
+  objects.length = 0; select(null); selectCell(null); undoStack.length = 0; dirtyLands.clear(); dirtyMarks = false; dirtySources = false; edits = 0; showDirty();
   scene.remove(root); root = new THREE.Group(); scene.add(root);
   tileGroup = new THREE.Group(); root.add(tileGroup);
   propGroups.length = 0; campGroups.length = 0; hover.visible = false; lastBuild = null;
@@ -685,26 +697,46 @@ function renderMarks() {
   m.appendChild(f);
 }
 
-// ---- the add drawer: the meshes of the land under the view ----
-function renderAdd() {
+// ---- the add drawer: meshes from the land's own zone, or a zone chosen as a source ----
+const zoneLabel = z => TEXT.zoneLabel(z, Z.zone_names[String(z)]);
+async function renderAdd() {
   if (!Z || !Z.frozen) return;
   const l = landAt(controls.target.x, controls.target.z), L = Z.lands[l], q = $('search').value.trim().toLowerCase();
-  $('addLand').textContent = Z.lands.length > 1 ? L.name : '';
+  const sources = [L.home, ...Z.prop_zones.filter(z => z !== L.home)];
+  if (!sources.includes(addSource)) addSource = L.home;
+  const sel = $('source');
+  sel.innerHTML = sources.map(z => `<option value="${z}"></option>`).join('');
+  [...sel.options].forEach((op, k) => { op.textContent = k ? zoneLabel(sources[k]) : TEXT.own(Z.lands.length > 1 ? L.name : zoneLabel(L.home)); });
+  sel.value = String(addSource);
+  const own = addSource === L.home;
+  let names = L.props_avail;
+  if (!own) {
+    if (!propLists[addSource]) {
+      try { propLists[addSource] = (await get(`/api/props?zone=${addSource}`)).names; }
+      catch (e) { toast(TEXT.badZone, true); Z.prop_zones = Z.prop_zones.filter(z => z !== addSource); addSource = L.home; return renderAdd(); }
+    }
+    // a mesh named like one of the land's own (or the main land's) would be drawn as that one in
+    // game: the build leaves such a prop out, so it isn't offered
+    const taken = new Set([...L.props_avail, ...Z.lands[0].props_avail || []]);
+    names = propLists[addSource].filter(n => !taken.has(n));
+  }
   const list = $('addList'); list.innerHTML = '';
   const section = (title, items, fn) => {
     if (!items.length) return;
     list.insertAdjacentHTML('beforeend', `<div class="head">${title}</div>`);
     for (const it of items) { const b = document.createElement('button'); b.textContent = it.label; b.onclick = () => fn(it); list.appendChild(b); }
   };
-  const tpls = L.camp ? L.templates.map(t => ({ label: `${t.anchor} ${t.variant}`, t })).filter(x => x.label.toLowerCase().includes(q)) : [];
+  const tpls = own && L.camp ? L.templates.map(t => ({ label: `${t.anchor} ${t.variant}`, t })).filter(x => x.label.toLowerCase().includes(q)) : [];
   section(TEXT.buildings, tpls, x => addHouse(l, x.t));
-  section(TEXT.props, L.props_avail.filter(n => n.toLowerCase().includes(q)).slice(0, 300).map(n => ({ label: n })), x => addProp(l, x.label));
+  section(TEXT.props, names.filter(n => n.toLowerCase().includes(q)).slice(0, 300).map(n => ({ label: n })), x => addProp(l, x.label, addSource));
   if (!list.children.length) list.insertAdjacentHTML('beforeend', `<div class="head">${TEXT.noMatch}</div>`);
 }
-async function addProp(l, name) {
+async function addProp(l, name, zone) {
   const L = Z.lands[l], t = controls.target, g = heightAt(t.x, t.z) ?? t.y;
   setMode('objects'); snapshot();
-  L.props.push([name, t.x - L.shift[0], -g, t.z - L.shift[2], 0, 1, 1, 1, false]);
+  const p = [name, t.x - L.shift[0], -g, t.z - L.shift[2], 0, 1, 1, 1, false];
+  if (zone && zone !== L.home) p.push(zone);
+  L.props.push(p);
   await buildProps(l); select(objects.find(o => o.kind === 'prop' && o.land === l && o.index === L.props.length - 1)); changed(l);
 }
 async function addHouse(l, t) {
@@ -759,10 +791,11 @@ function select(o) {
   if (o.kind === 'prop') { const q = L.props[o.index]; title = q[0]; yaw = q[4]; }
   else if (o.kind === 'house') { const h = L.camp.houses[o.index]; title = `${h.anchor} ${h.variant}`; yaw = h.yaw; }
   else title = o.kind === 'fire' ? TEXT.campfire : (L.roles[o.index] || TEXT.place(o.index));
+  const from = o.kind === 'prop' && L.props[o.index][9] ? ` \u00b7 ${zoneLabel(L.props[o.index][9])}` : '';
   const deg = yaw === null ? '' : `<span>Turn</span><span>${((Math.round(yaw * 180 / Math.PI) % 360) + 360) % 360}°</span>`;
   const pos = `${p.x.toFixed(2)} ${(-p.y).toFixed(2)} ${p.z.toFixed(2)}`;
   const solid = o.kind === 'prop' && L.props[o.index][8] ? ' · solid' : '';
-  box.innerHTML = `<div class="title"></div><div class="sub">${Z.lands.length > 1 ? L.name : Z.name}${solid}</div>
+  box.innerHTML = `<div class="title"></div><div class="sub">${Z.lands.length > 1 ? L.name : Z.name}${from}${solid}</div>
     <div class="grid">${deg}<span>!pos</span><span>${pos}</span></div>
     ${o.bad ? `<div class="warn">${TEXT.onRoad}</div>` : ''}
     <div class="row">
@@ -836,9 +869,10 @@ async function save() {
   for (const l of dirtyLands) { const L = Z.lands[l]; lands[l] = { props: L.props, camp: L.camp, tiles: L.tiles, ground: L.ground }; }
   const body = { zone: Z.zone, lands };
   if (dirtyMarks) body.bookmarks = Z.bookmarks;
+  if (dirtySources) body.prop_zones = Z.prop_zones;
   try {
     await post('/api/zone', body);
-    dirtyLands.clear(); dirtyMarks = false; edits = 0; showDirty(); toast(TEXT.saved);
+    dirtyLands.clear(); dirtyMarks = false; dirtySources = false; edits = 0; showDirty(); toast(TEXT.saved);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -964,6 +998,14 @@ $('addBtn').onclick = () => {
 $('buildBtn').onclick = () => { closePops('build'); $('build').hidden = !$('build').hidden; if (!$('build').hidden && !$('build').innerHTML) renderBuild(); };
 $('keysBtn').onclick = () => { closePops('keys'); $('keys').hidden = !$('keys').hidden; };
 $('search').oninput = renderAdd;
+$('source').onchange = () => { addSource = Number($('source').value); renderAdd(); };
+$('sourceAdd').onsubmit = e => {
+  e.preventDefault();
+  const z = parseInt($('sourceId').value, 10);
+  if (!(z >= 0 && z < 1024)) { toast(TEXT.badZone, true); return; }
+  if (!Z.prop_zones.includes(z)) { Z.prop_zones.push(z); dirtySources = true; changed(); }
+  $('sourceId').value = ''; addSource = z; renderAdd();
+};
 $('search').onkeydown = e => { if (e.key === 'Escape') { closePops(); $('search').blur(); } };
 $('save').onclick = save;
 $('undo').onclick = undo;

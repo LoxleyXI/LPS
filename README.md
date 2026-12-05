@@ -211,7 +211,9 @@ the same zone DAT as the seed did. The zone editor edits frozen zones.
    where they were (outdoors/sculpt.py). Click a tile and `[` `]` step through the pieces that fit
    there.
 4. **Bookmarks** jumps to each land and to views saved with the zone (kept in the zone file under
-   `"editor"`, which only the editor reads). **Add** places a mesh of the land under the view.
+   `"editor"`, which only the editor reads). **Add** places a mesh of the land under the view,
+   from the land's own zone or any zone added as a source there (by zone id; the prop keeps its
+   zone and is borrowed from it when the zone is built).
 5. **Save** writes into the zone file. **Build** then checks the zone against the client's limits
    (`build.py --check`) or installs it (`build.py --install`, with the server's environment:
    start the workbench with the same `FFXI_DIR` and `LPS_MODULES` as your builds).
