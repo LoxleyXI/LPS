@@ -19,6 +19,8 @@ copies), rather than installing them into an overlay:
 
     python3 modules/outdoors/build.py examples/zones/sand_coast.json --client /tmp/sand_coast
 
+--check builds the zone and prints what it spends against the client's limits, writing nothing.
+
 A "recolor" block in "outdoor" ({"hue", "saturation", "lightness", "tint", "blend_mode",
 "texture_overrides"}) shifts the finished zone's colours as the zones module does.
 """
@@ -41,6 +43,7 @@ ap.add_argument("zone", help="zone file (zones/<name>.json or a path)")
 ap.add_argument("--out", help="write the zone DAT here")
 ap.add_argument("--install", action="store_true", help="install into the client's overlay")
 ap.add_argument("--client", metavar="DIR", help="only the client's files, from plain game files, into DIR")
+ap.add_argument("--check", action="store_true", help="build and print the budget only: nothing is written")
 args = ap.parse_args()
 if args.client:
     if args.install:
@@ -78,6 +81,8 @@ if recolor:
     print(f"recolor: {stats}")
 from zonekit import budget                           # noqa: E402
 print("budget: " + budget.line(out))
+if args.check:
+    sys.exit(0)
 if args.out:
     Path(args.out).write_bytes(out)
     print(f"{args.out}: {len(out)} bytes")
