@@ -193,6 +193,9 @@ const TEXT = {
   zoneLabel: (z, name) => name ? `${name} (${z})` : `Zone ${z}`,
   own: name => `${name}: own`,
   badZone: 'No such zone',
+  gameZone: 'Game zone',
+  gameZoneAsk: 'Zone id',
+  readOnly: 'Read only',
   wall: 'Wall',
   solving: 'Solving',
   noFit: 'No tile fits',
@@ -301,7 +304,13 @@ async function pool(items, n, fn) {
 
 // ---- state ----
 let Z = null;                        // the zone: { zone, name, zone_id, tile, lands: [...], bookmarks }
-let root = new THREE.Group(); scene.add(root);
+// FFXI's frame (x east, z north, y down) turned y up is a mirror image of three.js's: the scene's
+// root flips z, so east stays on the right. Everything under root is in FFXI x, z (heights up);
+// the camera and raycast hits are in the world frame (z turned back by toWorld / toData).
+const mirror = g => { g.scale.set(1, 1, -1); return g; };
+const toWorld = (x, y, z) => new THREE.Vector3(x, y, -z);
+const toData = v => new THREE.Vector3(v.x, v.y, -v.z);
+let root = mirror(new THREE.Group()); scene.add(root);
 let tileGroup = new THREE.Group();   // every land's tiles (and seas), each land in its own group
 const propGroups = [], campGroups = [];
 const objects = [];                  // { kind: 'prop'|'house'|'fire'|'spot', land, index, obj, tag }
@@ -329,8 +338,8 @@ function showDirty() {
 
 const down = new THREE.Raycaster();
 function heightAt(x, z) {
-  down.set(new THREE.Vector3(x, 3000, z), new THREE.Vector3(0, -1, 0));
-  const hit = down.intersectObjects(Z.lands.map(L => L._tg).filter(Boolean), true)[0];
+  down.set(toWorld(x, 3000, z), new THREE.Vector3(0, -1, 0));
+  const hit = down.intersectObjects(Z.game ? [gameGroup] : Z.lands.map(L => L._tg).filter(Boolean), true)[0];
   return hit ? hit.point.y : null;
 }
 function roadAt(l, x, z) {           // x, z in the land's frame
@@ -472,7 +481,7 @@ async function buildCamp(l) {
 
 // ---- ground mode: corner dots coloured by level ----
 let paletteLand = -1;               // the land whose levels the palette shows: the one under the view
-const viewLand = () => landAt(controls.target.x, controls.target.z);
+const viewLand = () => { const t = target(); return landAt(t.x, t.z); };
 const dotGeo = new THREE.SphereGeometry(1.6, 10, 8);
 const dotMat = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.9 });
 function cornerY(L, i, j) {
@@ -523,9 +532,9 @@ function renderLevels() {
   add(null, TEXT.wall, 0x80868f);
 }
 const hover = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false }));
-hover.renderOrder = 6; hover.visible = false; scene.add(hover);
+hover.renderOrder = 6; hover.visible = false;
 const cellBox = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffb030, depthTest: false }));
-cellBox.renderOrder = 6; cellBox.visible = false; scene.add(cellBox);
+cellBox.renderOrder = 6; cellBox.visible = false;
 // what the pointer is over in ground mode: a corner (near one) or a tile
 function groundTarget(p) {
   const l = landAt(p.x, p.z), L = Z.lands[l], T = Z.tile;
@@ -622,9 +631,10 @@ function ready(on) { $('marksBtn').disabled = $('addBtn').disabled = $('buildBtn
 function clearScene() {
   for (const o of objects) o.tag && o.tag.remove();
   objects.length = 0; select(null); selectCell(null); undoStack.length = 0; dirtyLands.clear(); dirtyMarks = false; dirtySources = false; edits = 0; showDirty();
-  scene.remove(root); root = new THREE.Group(); scene.add(root);
+  scene.remove(root); root = mirror(new THREE.Group()); scene.add(root);
+  root.add(hover); root.add(cellBox);
   tileGroup = new THREE.Group(); root.add(tileGroup);
-  propGroups.length = 0; campGroups.length = 0; hover.visible = false; lastBuild = null;
+  propGroups.length = 0; campGroups.length = 0; hover.visible = false; lastBuild = null; gameGroup = null; gameObjs = null;
 }
 async function loadZone(name, cam) {
   clearScene(); ready(false);
@@ -658,6 +668,47 @@ async function freeze() {
   clearInterval(tick); loadZone(Z.zone);
 }
 
+// ---- a game zone as the game places it: read only, one instanced draw per mesh part ----
+let gameGroup = null, gameObjs = null;
+async function loadGame(zid, cam) {
+  clearScene(); ready(false);
+  center(TEXT.loading(0, '...'));
+  let r;
+  try { r = await get(`/api/game?zone=${zid}`); } catch (e) { center(''); toast(TEXT.badZone, true); return; }
+  Z = { game: zid, zone: null, name: r.name ? `${r.name} (${zid})` : `${TEXT.gameZone} ${zid}`, zone_id: zid,
+        frozen: false, lands: [], bookmarks: [], tile: 40 };
+  gameObjs = r.objects; gameGroup = new THREE.Group(); root.add(gameGroup);
+  const byMesh = new Map();
+  gameObjs.forEach((o, k) => { if (!byMesh.has(o[0])) byMesh.set(o[0], []); byMesh.get(o[0]).push(k); });
+  let done = 0;
+  const tick = setInterval(() => center(TEXT.loading(done, byMesh.size)), 150);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), sc = new THREE.Vector3();
+  const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate();
+  await pool([...byMesh.keys()], 8, async name => {
+    const j = await model(zid, name); done++;
+    if (!j) return;
+    const ks = byMesh.get(name);
+    for (const { geo, mat, soft } of parts(zid, name, j)) {
+      const im = new THREE.InstancedMesh(geo, mat, ks.length);
+      ks.forEach((k, n) => {
+        const o = gameObjs[k];
+        // FFXI: y down, rotations about z, y, x; seen y up, the x and z turns change sign
+        pos.set(o[1], -o[2], o[3]); e.set(-o[4], o[5], -o[6], 'ZYX'); q.setFromEuler(e); sc.set(o[7], o[8], o[9]);
+        im.setMatrixAt(n, m.compose(pos, q, sc));
+        lo.min(pos); hi.max(pos);
+      });
+      im.userData.objs = ks; if (soft) im.renderOrder = 1;
+      im.computeBoundingSphere();
+      gameGroup.add(im);
+    }
+  });
+  clearInterval(tick); center('');
+  gameGroup.updateMatrixWorld(true);
+  const c = lo.clone().add(hi).multiplyScalar(0.5), span = Math.max(hi.x - lo.x, hi.z - lo.z, 100);
+  look(cam || [c.x, c.y + span * 0.8, c.z - span * 0.45, c.x, c.y, c.z]);
+  toast(TEXT.readOnly);
+}
+
 // ---- bookmarks: one per land (its camp, or its middle), then the zone's own ----
 function autoMarks() {
   return Z.lands.filter(L => L.frozen).map(L => {
@@ -667,8 +718,9 @@ function autoMarks() {
     return { name: L.name, cam: [x - 120, y + 160, z - 160, x, y, z] };
   });
 }
-function look(c) { camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3], c[4], c[5]); controls.update(); }
-function camNow() { const p = camera.position, t = controls.target; return [p.x, p.y, p.z, t.x, t.y, t.z].map(v => Math.round(v * 100) / 100); }
+function look(c) { camera.position.copy(toWorld(c[0], c[1], c[2])); controls.target.copy(toWorld(c[3], c[4], c[5])); controls.update(); }
+function camNow() { const p = toData(camera.position), t = toData(controls.target); return [p.x, p.y, p.z, t.x, t.y, t.z].map(v => Math.round(v * 100) / 100); }
+const target = () => toData(controls.target);       // the point the view looks at, in FFXI x, z
 function renderMarks() {
   const m = $('marks'); m.innerHTML = '';
   const item = (b, k) => {
@@ -701,7 +753,7 @@ function renderMarks() {
 const zoneLabel = z => TEXT.zoneLabel(z, Z.zone_names[String(z)]);
 async function renderAdd() {
   if (!Z || !Z.frozen) return;
-  const l = landAt(controls.target.x, controls.target.z), L = Z.lands[l], q = $('search').value.trim().toLowerCase();
+  const l = viewLand(), L = Z.lands[l], q = $('search').value.trim().toLowerCase();
   const sources = [L.home, ...Z.prop_zones.filter(z => z !== L.home)];
   if (!sources.includes(addSource)) addSource = L.home;
   const sel = $('source');
@@ -732,7 +784,7 @@ async function renderAdd() {
   if (!list.children.length) list.insertAdjacentHTML('beforeend', `<div class="head">${TEXT.noMatch}</div>`);
 }
 async function addProp(l, name, zone) {
-  const L = Z.lands[l], t = controls.target, g = heightAt(t.x, t.z) ?? t.y;
+  const L = Z.lands[l], t = target(), g = heightAt(t.x, t.z) ?? t.y;
   setMode('objects'); snapshot();
   const p = [name, t.x - L.shift[0], -g, t.z - L.shift[2], 0, 1, 1, 1, false];
   if (zone && zone !== L.home) p.push(zone);
@@ -742,7 +794,8 @@ async function addProp(l, name, zone) {
 async function addHouse(l, t) {
   const L = Z.lands[l];
   setMode('objects'); snapshot();
-  L.camp.houses.push({ anchor: t.anchor, variant: t.variant, x: controls.target.x - L.shift[0], z: controls.target.z - L.shift[2], yaw: 0 });
+  const c = target();
+  L.camp.houses.push({ anchor: t.anchor, variant: t.variant, x: c.x - L.shift[0], z: c.z - L.shift[2], yaw: 0 });
   await buildCamp(l); select(objects.find(o => o.kind === 'house' && o.land === l && o.index === L.camp.houses.length - 1)); changed(l);
 }
 
@@ -902,11 +955,26 @@ function objectAt(e) {
 }
 function groundAt(e) {
   pick(e);
-  const hit = ray.intersectObjects(Z.lands.map(L => L._tg).filter(Boolean), true)[0];
-  return hit ? hit.point : null;
+  const hit = ray.intersectObjects(Z.game ? [gameGroup] : Z.lands.map(L => L._tg).filter(Boolean), true)[0];
+  return hit ? toData(hit.point) : null;
+}
+function showGame(e) {
+  pick(e);
+  const hit = ray.intersectObject(gameGroup, true).find(h => h.instanceId !== undefined);
+  const box = $('inspect');
+  if (!hit) { box.hidden = true; return; }
+  const o = gameObjs[hit.object.userData.objs[hit.instanceId]];
+  const pos = `${o[1].toFixed(2)} ${o[2].toFixed(2)} ${o[3].toFixed(2)}`;
+  box.innerHTML = `<div class="title mesh"></div><div class="sub">${Z.name}</div>
+    <div class="grid"><span>Turn</span><span>${((Math.round(o[5] * 180 / Math.PI) % 360) + 360) % 360}\u00b0</span><span>!pos</span><span>${pos}</span></div>
+    <div class="row"><button id="iPos" title="Copy !pos">!pos</button></div>`;
+  box.querySelector('.title').textContent = o[0];
+  box.hidden = false;
+  $('iPos').onclick = () => { navigator.clipboard.writeText(`!pos ${pos} ${Z.game}`).then(() => toast(TEXT.copied), () => {}); };
 }
 renderer.domElement.addEventListener('pointerdown', e => {
   closePops();
+  if (Z && Z.game && e.button === 0) { downAt = [e.clientX, e.clientY]; return; }
   if (e.button !== 0 || !Z || !Z.frozen || busy) return;
   downAt = [e.clientX, e.clientY];
   if (mode === 'ground') {
@@ -946,6 +1014,7 @@ addEventListener('pointermove', e => {
 addEventListener('pointerup', e => {
   const click = downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 4;
   downAt = null;
+  if (Z && Z.game) { if (click && e.target === renderer.domElement) showGame(e); return; }
   if (stroke) {
     const s = stroke; stroke = null; controls.enabled = true;
     if (s.any) {                                      // the stroke as one undo step, then re-laid
@@ -963,9 +1032,9 @@ addEventListener('pointerup', e => {
   dragging = null; controls.enabled = true;
 });
 renderer.domElement.addEventListener('dblclick', e => {
-  const p = Z && groundAt(e); if (!p) return;
-  const d = new THREE.Vector3().subVectors(camera.position, controls.target);
-  controls.target.copy(p); camera.position.copy(p).add(d); controls.update();
+  const p = Z && (Z.game || Z.frozen) && groundAt(e); if (!p) return;
+  const d = new THREE.Vector3().subVectors(camera.position, controls.target), w = toWorld(p.x, p.y, p.z);
+  controls.target.copy(w); camera.position.copy(w).add(d); controls.update();
 });
 
 addEventListener('keydown', e => {
@@ -1017,8 +1086,17 @@ for (const b of document.querySelectorAll('.chip')) b.onclick = () => {
   if (selected && ((!layers.props && selected.kind === 'prop') || (!layers.camp && selected.kind !== 'prop'))) select(null);
 };
 $('zone').onchange = () => {
-  if (edits && !confirm(TEXT.discard)) { $('zone').value = Z.zone; return; }
+  const back = () => { $('zone').value = Z && Z.zone ? Z.zone : 'game:'; };
+  if (edits && !confirm(TEXT.discard)) { back(); return; }
   $('build').innerHTML = '';
+  if ($('zone').value === 'game:') {
+    const z = parseInt(prompt(TEXT.gameZoneAsk) || '', 10);
+    if (!(z >= 0 && z < 1024)) { back(); return; }
+    history.replaceState(null, '', `?game=${z}`);
+    loadGame(z);
+    return;
+  }
+  history.replaceState(null, '', `?zone=${encodeURIComponent($('zone').value)}`);
   loadZone($('zone').value);
 };
 addEventListener('beforeunload', e => { if (edits) { e.preventDefault(); e.returnValue = ''; } });
@@ -1034,7 +1112,7 @@ renderer.setAnimationLoop(() => {
   for (const o of objects) {
     if (!o.tag) continue;
     if (!show) { o.tag.style.display = 'none'; continue; }
-    v.copy(o.obj.position); v.y += o.kind === 'house' ? 10 : 3;
+    o.obj.getWorldPosition(v); v.y += o.kind === 'house' ? 10 : 3;
     const near = camera.position.distanceTo(v) < 400;
     v.project(camera);
     o.tag.style.display = v.z < 1 && near ? '' : 'none';
@@ -1047,9 +1125,10 @@ renderer.setAnimationLoop(() => {
   const q = new URLSearchParams(location.search);
   let zones = [];
   try { zones = (await get('/api/zones')).zones; } catch (e) { toast(e.message, true); }
-  if (!zones.length) { center(TEXT.noZones); return; }
-  $('zone').innerHTML = zones.map(z => `<option value="${z.file}"></option>`).join('');
-  [...$('zone').options].forEach((op, k) => { op.textContent = zones[k].name; });
+  if (!zones.length && !q.get('game')) { center(TEXT.noZones); return; }
+  $('zone').innerHTML = zones.map(z => `<option value="${z.file}"></option>`).join('') + `<option value="game:"></option>`;
+  [...$('zone').options].forEach((op, k) => { op.textContent = k < zones.length ? zones[k].name : `${TEXT.gameZone}\u2026`; });
+  if (q.get('game')) { $('zone').value = 'game:'; const cam = q.get('cam') ? q.get('cam').split(',').map(Number) : null; loadGame(parseInt(q.get('game'), 10), cam && cam.length === 6 ? cam : null); return; }
   const want = q.get('zone') || store('editZone');
   $('zone').value = zones.some(z => z.file === want) ? want : zones[0].file;
   const cam = q.get('cam') ? q.get('cam').split(',').map(Number) : null;

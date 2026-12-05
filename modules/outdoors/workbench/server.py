@@ -344,6 +344,29 @@ def zone_props(zid):
     return _cache[key]
 
 
+def game_zone(zid):
+    """A game zone's objects as the game places them, for the editor's read-only view: [[mesh, x, y,
+    z, rx, ry, rz, sx, sy, sz]] in FFXI's frame (y down). Where a mesh comes in levels of detail
+    (_h, _m, _l), only the middle one; collision-only meshes are left out."""
+    key = ("game", zid)
+    if key not in _cache:
+        _, objs, _ = _source(zid)
+        have = zone_meshes(zid)
+        drawn = {n for n, m in have.items() if m["parts"]}
+        out = []
+        for o in objs:
+            n = _name(o["name"])
+            if n not in drawn:
+                continue
+            stem, lod = n[:-2], n[-2:]
+            if lod in ("_h", "_l") and stem + "_m" in drawn:
+                continue
+            out.append([n, *(round(float(v), 3) for v in o["pos"]), *(round(float(v), 5) for v in o["rot"]),
+                        *(round(float(v), 4) for v in o["scale"])])
+        _cache[key] = out
+    return _cache[key]
+
+
 def _zone_names():
     """{zone id: a name}: the kits' source zones by their kit names (the client's own zone names
     aren't read here)."""
@@ -543,6 +566,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(zones_list())
             if parts == ["api", "zone"]:
                 return self.send(zone_json(q))
+            if parts == ["api", "game"]:
+                zid = int(q["zone"])
+                return self.send({"zone": zid, "name": _zone_names().get(zid), "objects": game_zone(zid)})
             if parts == ["api", "props"]:
                 return self.send({"zone": int(q["zone"]), "names": zone_props(int(q["zone"]))})
             if parts == ["api", "version"]:
