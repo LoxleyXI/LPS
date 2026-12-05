@@ -19,8 +19,8 @@ floors in fixed height steps. This lays a new zone from a source zone's kit:
     frozen.py   a land laid once and kept in its zone file ("frozen": heights, tiles, props), built
                 as kept instead of from its seed; freeze.py writes it
     workbench/  the browser tools (python3 workbench/server.py --zones DIR): our pieces beside any
-                source model (/), the camp editor (/camp) and the zone editor (/edit: a frozen
-                land as it builds, its props and camp moved, turned, added and removed)
+                source model (/), the camp editor (/camp) and the zone editor (/edit: a zone's
+                frozen lands as they build, props and camps moved, turned, added and removed)
 
 Zone files (zones/<name>.json) are zones.json entries with an "outdoor" block:
 

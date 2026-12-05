@@ -196,19 +196,20 @@ A server's own zone files live in its own repo; `--zones` points the editors at 
 A generated land is drawn from its seed: every build lays the same land again, so nothing on it can
 be moved by hand. Freezing writes what the seed laid into the zone file (corner heights, each tile's
 piece and turn, every prop, the camp), and from then on the zone is built from that, checked to give
-the same zone DAT as the seed did. The zone editor edits a frozen land.
+the same zone DAT as the seed did. The zone editor edits frozen zones.
 
-1. Start the workbench with `--zones`, open http://localhost:8765/edit?zone=NAME and pick a land.
-   A zone that isn't frozen yet offers **Freeze this zone** (a few minutes: the zone is laid twice).
-2. Click a prop, building, campfire or place to select it and drag it over the ground.
-   Q/E turn it, R/F raise or lower a prop, G sets it on the ground, Ctrl+D copies, Delete removes,
-   Ctrl+Z undoes. **Add a prop** takes any of the land's source meshes; **Add a building** any of
-   the camp's buildings.
-3. Save (Ctrl+S) writes the land back into the zone file. Rebuild the zone to see it in game.
+1. Start the workbench with `--zones` and open http://localhost:8765/edit. Pick a zone; all of its
+   lands load in one scene, where the build puts them. A zone that isn't frozen offers **Freeze**
+   (a few minutes: the zone is laid twice).
+2. Click a prop, building, campfire or place to select it, and drag it over the ground. The
+   inspector shows its `!pos`; the `?` button lists the keys.
+3. **Bookmarks** jumps to each land and to views saved with the zone (kept in the zone file under
+   `"editor"`, which only the editor reads). **Add** places a mesh of the land under the view.
+4. **Save** writes into the zone file. Rebuild the zone to see it in game.
 
-The page takes `&land=N` and `&cam=x,y,z,tx,ty,tz` (camera and the point it looks at) to open a
-view directly. Lands on a city map, with sea tiles or with towns other than a camp can't be frozen
-yet; `freeze.py --unfreeze` puts a land back on its seed.
+`?zone=NAME&cam=x,y,z,tx,ty,tz` opens a zone at a view. Lands on a city map, with sea tiles or
+with towns other than a camp can't be frozen yet; `freeze.py --unfreeze` puts a land back on its
+seed.
 
 ## LPS Studio
 
