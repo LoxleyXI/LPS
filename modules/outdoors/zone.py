@@ -256,12 +256,23 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
 
     objects, col = [], []
     used = set()
+    light = settings.get("collision")                    # lighter tile collision (collision.py)
+    if light:
+        from . import collision as CL
     for k, c in placed.items():
         o = obj_of(c, k)
         o["pos"] = tuple(np.array(o["pos"]) + shift)
         for part in kit.get("parts", {}).get(c["name"], [c["name"]]):   # a compound tile: each of its meshes
             objects.append(writer_obj(kit, part, o, lod=(1000.0, 5000.0, 5000.0)))
             used.add(part)
+        if light:
+            top = CL.reach_top(ground, k[0], k[1], c["base"], light.get("reach", 10.0)) if light.get("reach", 10.0) else None
+            if top is None and light.get("reach", 10.0):
+                continue                                 # no floor anywhere round it: nobody gets near
+            tris = CL.tile_collision(kit, c["name"], light, top)
+            if len(tris):
+                col.append(ours(T.placed(tris, o).reshape(-1, 3, 3), o["scale"]))
+            continue
         col.append(ours(T.placed(kit["tris"][c["name"]], o).reshape(-1, 3, 3), o["scale"]))
     for part in (spans["borrowed"],):                   # models from other zones, all in one table
         for k in ("tris", "textures"):
@@ -561,6 +572,8 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
         import caves
         if settings.get("_capture"):
             regions = [{**r, "_capture": True} for r in regions]
+        if settings.get("collision"):                    # the regions' tiles collide as the main land's
+            regions = [{"collision": settings["collision"], **r} for r in regions]
         region_summaries = R.merge(geometry, regions, name_of, generate, caves.zone_dat, K.config,
                                    settings.get("max_texture"))
     stats = report if report is not None else {}

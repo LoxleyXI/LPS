@@ -183,6 +183,10 @@ python3 modules/outdoors/preview.py examples/zones/sand_coast.json previews/
 # parchment maps of a zone's lands
 python3 modules/outdoors/maps.py examples/zones/sand_coast.json maps/
 
+# lighter tile collision: in the zone file's "outdoor" block, "collision": {"reach": 10, "error": 0.3,
+# "wall_error": 1.0} keeps a tile's collision only within reach of the floor round it, simplified
+# (about a third less ZoneDef on a walled land; see modules/outdoors/collision.py)
+
 # freeze a zone's lands: write what the seed laid (heights, tiles, props, camp) into the zone file,
 # so it builds without the layout search and stays the same whatever the generator learns later
 python3 modules/outdoors/freeze.py examples/zones/sand_coast.json

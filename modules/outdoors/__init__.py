@@ -15,6 +15,7 @@ floors in fixed height steps. This lays a new zone from a source zone's kit:
                 with streets, our own city walls (architecture.py, kits/architecture/) and gates
     assemble.py objects, collision (houses as boxes, fences round the map and its cliff tops),
                 our own pieces laid as the zone's geometry, the sea
+    collision.py lighter tile collision on request: out of reach trimmed, the rest simplified
     zone.py     generate(): all of it into a zone DAT
     frozen.py   a land laid once and kept in its zone file ("frozen": heights, tiles, props), built
                 as kept instead of from its seed; freeze.py writes it, sculpt.py changes its corner
