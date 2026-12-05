@@ -171,6 +171,9 @@ export FFXI_DIR="/path/to/FINAL FANTASY XI"
 # build a zone and install it into your XIPivot overlay (and write its monster SQL where it says)
 python3 modules/outdoors/build.py examples/zones/sand_coast.json --install
 
+# build only to see what it spends against the client's limits (writes nothing)
+python3 modules/outdoors/build.py examples/zones/sand_coast.json --check
+
 # a generated cave
 python3 modules/caves/build.py --config examples/zones/ice_cave.json --out /tmp/cave.DAT
 
@@ -203,9 +206,15 @@ the same zone DAT as the seed did. The zone editor edits frozen zones.
    (a few minutes: the zone is laid twice).
 2. Click a prop, building, campfire or place to select it, and drag it over the ground. The
    inspector shows its `!pos`; the `?` button lists the keys.
-3. **Bookmarks** jumps to each land and to views saved with the zone (kept in the zone file under
+3. **Ground** mode shows the land's corners coloured by height. Pick a level (or Wall) and drag
+   over corners to paint them; on release only the tiles round them are laid again, roads kept
+   where they were (outdoors/sculpt.py). Click a tile and `[` `]` step through the pieces that fit
+   there.
+4. **Bookmarks** jumps to each land and to views saved with the zone (kept in the zone file under
    `"editor"`, which only the editor reads). **Add** places a mesh of the land under the view.
-4. **Save** writes into the zone file. Rebuild the zone to see it in game.
+5. **Save** writes into the zone file. **Build** then checks the zone against the client's limits
+   (`build.py --check`) or installs it (`build.py --install`, with the server's environment:
+   start the workbench with the same `FFXI_DIR` and `LPS_MODULES` as your builds).
 
 `?zone=NAME&cam=x,y,z,tx,ty,tz` opens a zone at a view. Lands on a city map, with sea tiles or
 with towns other than a camp can't be frozen yet; `freeze.py --unfreeze` puts a land back on its

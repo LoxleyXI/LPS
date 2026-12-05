@@ -17,7 +17,8 @@ floors in fixed height steps. This lays a new zone from a source zone's kit:
                 our own pieces laid as the zone's geometry, the sea
     zone.py     generate(): all of it into a zone DAT
     frozen.py   a land laid once and kept in its zone file ("frozen": heights, tiles, props), built
-                as kept instead of from its seed; freeze.py writes it
+                as kept instead of from its seed; freeze.py writes it, sculpt.py changes its corner
+                heights and re-lays only the tiles round them
     workbench/  the browser tools (python3 workbench/server.py --zones DIR): our pieces beside any
                 source model (/), the camp editor (/camp) and the zone editor (/edit: a zone's
                 frozen lands as they build, props and camps moved, turned, added and removed)

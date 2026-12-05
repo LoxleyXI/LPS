@@ -324,7 +324,9 @@ def _land(entry, k):
         shift[2] += round(off[1] / T.TILE) * T.TILE
     camp = ((block.get("buildings") or {}).get("town") or {}).get("fixed")
     tile_names = {t[2] for t in fr["tiles"]}
+    from outdoors.zone import kit_levels
     return {"name": name, "frozen": True, "home": home, "size": fr["size"], "shift": shift,
+            "ground": fr["ground"], "levels": sorted(set(float(v) for v in kit_levels(cfg))),
             "compound": bool(cfg.get("compound")), "tiles": fr["tiles"], "props": fr["props"], "roads": fr["nets"],
             "sea": float(cfg["coast"]["sea_level"]) if (cfg.get("coast") or {}).get("sea_level") is not None else None,
             "props_avail": sorted(n for n in zone_meshes(home) if n not in tile_names),
@@ -342,6 +344,81 @@ def zone_json(q):
             "bookmarks": (entry.get("editor") or {}).get("bookmarks", [])}
 
 
+_kits = {}
+_kits_lock = threading.Lock()
+
+
+def _kit(block):
+    """(config, kit) for a land, loaded once per server (about ten seconds the first time)."""
+    import outdoors
+    from outdoors.zone import load_kit
+    cfg = outdoors.kit.config(block["kit"])
+    with _kits_lock:
+        if block["kit"] not in _kits:
+            _kits[block["kit"]] = load_kit(caves.zone_dat(cfg["from"]).read_bytes(), cfg, _name)
+    return cfg, _kits[block["kit"]]
+
+
+def _edit_args(body):
+    """The land a ground edit is for, with the page's own (unsaved) tiles and corner heights."""
+    entry = json.loads(_zone_path(body["zone"]).read_text())["zones"][0]
+    block = _lands(entry["outdoor"])[int(body["land"])]
+    if not block.get("frozen"):
+        raise ValueError("not frozen")
+    cfg, kit = _kit(block)
+    fr = {**block["frozen"], "tiles": body["tiles"]}
+    ground = [[np.nan if h is None else float(h) for h in col] for col in body["ground"]]
+    return fr, ground, kit, cfg
+
+
+def ground_edit(body):
+    """New corner heights re-laid (outdoors/sculpt.py): the land's tiles and the cells that changed."""
+    from outdoors import sculpt
+    fr, ground, kit, cfg = _edit_args(body)
+    tiles, changed = sculpt.resolve(fr, ground, kit, cfg)
+    return {"tiles": tiles, "changed": changed}
+
+
+def tile_options(body):
+    """The poses one cell can take, every other tile kept."""
+    from outdoors import sculpt
+    fr, ground, kit, cfg = _edit_args(body)
+    return {"options": sculpt.options(fr, ground, kit, cfg, body["cell"])}
+
+
+_building = threading.Lock()
+
+
+def zone_build(body):
+    """Build the zone from its file (build.py) as a separate process: "check" builds it and reports
+    its budget only; "install" is a full build into the client's overlay (and the server files its
+    extensions write). The environment (FFXI_DIR, LPS_MODULES) is the server's own."""
+    import re
+    import subprocess
+    import time
+    if not _building.acquire(blocking=False):
+        raise ValueError("a build is already running")
+    try:
+        path = _zone_path(body["zone"])
+        flag = "--install" if body.get("mode") == "install" else "--check"
+        t0 = time.time()
+        r = subprocess.run([sys.executable, str(HERE.parent / "build.py"), str(path), flag],
+                           capture_output=True, text=True, timeout=1800)
+        log = [l for l in (r.stdout + r.stderr).splitlines() if "Warning" not in l and "np.nanmax" not in l]
+        out = {"ok": r.returncode == 0, "seconds": round(time.time() - t0), "log": log[-40:]}
+        line = next((l for l in log if l.startswith("budget: ")), "")
+        m = re.search(r"([\d.]+) MB; ZoneDef ([\d.]+) of ([\d.]+) MB .*?collision cells ([\d,]+) of ([\d,]+), ([\d,]+) objects", line)
+        if m:
+            n = lambda v: float(v.replace(",", ""))
+            out["budget"] = {"mb": n(m[1]), "zonedef": n(m[2]), "zonedef_max": n(m[3]),
+                             "cells": n(m[4]), "cells_max": n(m[5]), "objects": n(m[6])}
+        if not out["ok"]:
+            out["error"] = (log[-1] if log else "build failed")
+        return out
+    finally:
+        _building.release()
+
+
 def zone_save(body):
     """Write the editor's changes into the zone file: each land's props and camp (in its own frame),
     and the bookmarks ("editor": {"bookmarks": [{"name", "cam": [x, y, z, tx, ty, tz]}]}, which
@@ -355,6 +432,14 @@ def zone_save(body):
         block = blocks[int(k)]
         if not block.get("frozen"):
             raise ValueError(f"land {k} isn't frozen")
+        if "tiles" in land:
+            block["frozen"]["tiles"] = [[int(t[0]), int(t[1]), str(t[2]), int(t[3]), bool(t[4]), float(t[5])] for t in land["tiles"]]
+        if "ground" in land:
+            W, D = block["frozen"]["size"]
+            g = land["ground"]
+            if len(g) != W + 1 or any(len(col) != D + 1 for col in g):
+                raise ValueError("ground is the wrong size")
+            block["frozen"]["ground"] = [[None if h is None else float(h) for h in col] for col in g]
         if "props" in land:
             block["frozen"]["props"] = [[str(p[0]), *(float(v) for v in p[1:8]), bool(p[8])] for p in land["props"]]
         c = land.get("camp")
@@ -453,6 +538,13 @@ def _do_post(self):
             return self.send(camp_save(body))
         if u.path.strip("/") == "api/zone":
             return self.send(zone_save(body))
+        if u.path.strip("/") == "api/ground":
+            return self.send(ground_edit(body))
+        if u.path.strip("/") == "api/tile":
+            return self.send(tile_options(body))
+        if u.path.strip("/") == "api/build":
+            r = zone_build(body)
+            return self.send(r, code=200 if r["ok"] else 500)
         if u.path.strip("/") == "api/freeze":
             return self.send(zone_freeze(body))
     except Exception as e:

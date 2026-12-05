@@ -22,16 +22,23 @@
   #zone { min-width: 170px; }
   .chip { border: 1px solid var(--line); color: var(--dim); }
   .chip.on { color: var(--text); background: #262a31; border-color: #444b55; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border-radius: 0; color: var(--dim); }
+  .seg button.on { background: #30353d; color: var(--text); }
+  #levels { display: inline-flex; gap: 3px; }
+  #levels button { border: 1px solid var(--line); min-width: 30px; justify-content: center; font-variant-numeric: tabular-nums; }
+  #levels button.on { border-color: var(--text); background: #30353d; }
+  #levels i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   #save.dirty { background: var(--good); border-color: #4f9a62; }
   .badge { background: rgba(0,0,0,0.3); border-radius: 8px; padding: 0 6px; font-size: 11px; }
 
   .pop { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; z-index: 6;
          box-shadow: 0 6px 24px rgba(0,0,0,0.4); }
+  .head { color: var(--dim); font-size: 11px; padding: 6px 8px 2px; }
   #marks { top: 46px; width: 230px; padding: 6px; }
   #marks .item { display: flex; align-items: center; border-radius: 5px; }
   #marks .item button.go { flex: 1; justify-content: flex-start; }
   #marks .item button.x { color: var(--dim); padding: 4px 6px; }
-  #marks .head { color: var(--dim); font-size: 11px; padding: 6px 8px 2px; }
   #marks form { display: flex; gap: 4px; padding: 6px 2px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
   #marks form input { flex: 1; min-width: 0; }
 
@@ -40,8 +47,19 @@
   #add .top input { width: 100%; }
   #add .land { color: var(--dim); font-size: 11px; margin-top: 6px; }
   #add .list { overflow-y: auto; padding: 4px; }
-  #add .head { color: var(--dim); font-size: 11px; padding: 8px 6px 2px; }
   #add .list button { width: 100%; justify-content: flex-start; font-family: ui-monospace, monospace; font-size: 12px; }
+
+  #build { top: 50px; right: 8px; width: 270px; padding: 10px; }
+  #build .meter { margin: 6px 0; }
+  #build .meter .label { display: flex; justify-content: space-between; font-size: 12px; }
+  #build .meter .label span:last-child { color: var(--dim); font-variant-numeric: tabular-nums; }
+  #build .meter .track { height: 6px; background: #1e2126; border-radius: 3px; margin-top: 3px; overflow: hidden; }
+  #build .meter .fill { height: 100%; background: var(--good); }
+  #build .meter .fill.warn { background: var(--accent); }
+  #build .meter .fill.over { background: var(--bad); }
+  #build .row { display: flex; gap: 4px; margin-top: 10px; }
+  #build .row button { border-color: var(--line); flex: 1; justify-content: center; }
+  #build .note { color: var(--dim); font-size: 12px; }
 
   #inspect { left: 8px; bottom: 8px; width: 280px; padding: 10px; }
   #inspect .title { font-weight: 600; word-break: break-all; }
@@ -58,6 +76,7 @@
   #keys table { border-collapse: collapse; }
   #keys td { padding: 3px 10px; }
   #keys td:first-child { text-align: right; }
+  #keys .head td { color: var(--dim); font-size: 11px; padding-top: 10px; text-align: left; }
   kbd { background: #262a31; border: 1px solid #3a404a; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font: 11px ui-monospace, monospace; }
 
   #center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center;
@@ -80,14 +99,21 @@
 <body>
 <div id="bar">
   <select id="zone" title="Zone"></select>
-  <button id="marksBtn" title="Bookmarks"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Bookmarks</button>
+  <button id="marksBtn" title="Bookmarks" disabled><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Bookmarks</button>
+  <div class="sep"></div>
+  <div class="seg" id="mode">
+    <button data-mode="objects" class="on">Objects</button>
+    <button data-mode="ground">Ground</button>
+  </div>
+  <div id="levels" hidden></div>
   <div class="sep"></div>
   <button class="chip on" data-layer="tiles">Tiles</button>
   <button class="chip on" data-layer="props">Props</button>
   <button class="chip on" data-layer="camp">Camp</button>
   <button class="chip on" data-layer="tags">Labels</button>
   <div class="grow"></div>
-  <button id="addBtn" title="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add</button>
+  <button id="addBtn" title="Add" disabled><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add</button>
+  <button id="buildBtn" title="Build" disabled><svg viewBox="0 0 24 24"><path d="M14 6l4 4-9 9H5v-4z"/><path d="M13 7l4 4"/></svg>Build</button>
   <button id="undo" title="Undo (Ctrl+Z)" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
   <button id="save" title="Save (Ctrl+S)" disabled><svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></svg>Save<span class="badge" id="count" hidden></span></button>
   <button id="keysBtn" title="Keys"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg></button>
@@ -100,10 +126,13 @@
   <div class="list" id="addList"></div>
 </div>
 
+<div id="build" class="pop" hidden></div>
+
 <div id="inspect" class="pop" hidden></div>
 
 <div id="keys" class="pop" hidden>
   <table>
+    <tr class="head"><td colspan="2">Objects</td></tr>
     <tr><td>Drag</td><td>Move</td></tr>
     <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Turn</td></tr>
     <tr><td><kbd>R</kbd> <kbd>F</kbd></td><td>Raise, lower</td></tr>
@@ -111,6 +140,11 @@
     <tr><td><kbd>G</kbd></td><td>To ground</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>D</kbd></td><td>Duplicate</td></tr>
     <tr><td><kbd>Del</kbd></td><td>Delete</td></tr>
+    <tr class="head"><td colspan="2">Ground</td></tr>
+    <tr><td>Drag on corners</td><td>Paint level</td></tr>
+    <tr><td>Click a tile</td><td>Select</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Tile variant</td></tr>
+    <tr class="head"><td colspan="2">Any</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>S</kbd></td><td>Save</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Deselect</td></tr>
@@ -149,6 +183,26 @@ const TEXT = {
   add: 'Add',
   copied: 'Copied',
   compound: 'Compound tiles: first mesh only',
+  wall: 'Wall',
+  solving: 'Solving',
+  noFit: 'No tile fits',
+  edge: 'Edge stays wall',
+  tile: 'Tile',
+  tiles: n => `${n} ${n === 1 ? 'tile' : 'tiles'}`,
+  variant: (k, n) => `${k} / ${n}`,
+  prev: 'Previous',
+  next: 'Next',
+  check: 'Check',
+  install: 'Install',
+  installAsk: z => `Install ${z}?`,
+  building: s => `Building ${s} s`,
+  built: s => `Built in ${s} s`,
+  installed: 'Installed',
+  size: 'Size',
+  zonedef: 'ZoneDef',
+  cells: 'Collision cells',
+  objects: 'Objects',
+  notBuilt: 'Not built yet',
 };
 
 // ---- renderer ----
@@ -188,6 +242,7 @@ async function get(url, opts) {
   if (j.error) { const e = new Error(j.error); e.data = j; throw e; }
   return j;
 }
+const post = (url, body) => get(url, { method: 'POST', body: JSON.stringify(body) });
 function model(zone, short) {
   const key = zone + '/' + short;
   if (!modelCache[key]) modelCache[key] = get(`/api/model/${zone}/${short}`).catch(() => null);
@@ -237,18 +292,21 @@ async function pool(items, n, fn) {
 // ---- state ----
 let Z = null;                        // the zone: { zone, name, zone_id, tile, lands: [...], bookmarks }
 let root = new THREE.Group(); scene.add(root);
-let tileGroup = new THREE.Group();
+let tileGroup = new THREE.Group();   // every land's tiles (and seas), each land in its own group
 const propGroups = [], campGroups = [];
 const objects = [];                  // { kind: 'prop'|'house'|'fire'|'spot', land, index, obj, tag }
 let selected = null, boxHelper = null;
 const dirtyLands = new Set(); let dirtyMarks = false, edits = 0;
 const undoStack = [];
 const layers = { tiles: true, props: true, camp: true, tags: true };
+let mode = 'objects', paint = null, cellSel = null, lastBuild = null, busy = false;
+const LEVEL_COLORS = [0x5fb3ff, 0x7ee08a, 0xf2d06b, 0xf29b5c, 0xe86a8e, 0xb18cf0];
 
 const S = l => Z.lands[l].shift;     // a land's frame to the zone's world: add its shift (x, z)
+const key = (i, j) => i + ',' + j;
 function snapshot() {
-  undoStack.push(JSON.stringify(Z.lands.map(L => L.frozen ? { props: L.props, camp: L.camp } : null)));
-  if (undoStack.length > 200) undoStack.shift();
+  undoStack.push(JSON.stringify(Z.lands.map(L => L.frozen ? { props: L.props, camp: L.camp, tiles: L.tiles, ground: L.ground } : null)));
+  if (undoStack.length > 100) undoStack.shift();
 }
 function changed(land) { if (land !== undefined) dirtyLands.add(land); edits++; showDirty(); }
 function showDirty() {
@@ -260,13 +318,13 @@ function showDirty() {
 const down = new THREE.Raycaster();
 function heightAt(x, z) {
   down.set(new THREE.Vector3(x, 3000, z), new THREE.Vector3(0, -1, 0));
-  const hit = down.intersectObject(tileGroup, true)[0];
+  const hit = down.intersectObjects(Z.lands.map(L => L._tg).filter(Boolean), true)[0];
   return hit ? hit.point.y : null;
 }
 function roadAt(l, x, z) {           // x, z in the land's frame
   const L = Z.lands[l];
-  if (!L._roads) L._roads = new Set(Object.values(L.roads).flat().map(([i, j]) => i + ',' + j));
-  return L._roads.has(Math.floor(x / Z.tile) + ',' + Math.floor(z / Z.tile));
+  if (!L._roads) L._roads = new Set(Object.values(L.roads).flat().map(([i, j]) => key(i, j)));
+  return L._roads.has(key(Math.floor(x / Z.tile), Math.floor(z / Z.tile)));
 }
 function landAt(x, z) {              // the land under a world point, or the nearest
   let best = 0, bd = Infinity;
@@ -283,6 +341,56 @@ function makeTag(text) {
   document.body.appendChild(el); return el;
 }
 
+// ---- tiles: [i, j, mesh, turn, mirrored, base] ----
+async function tileObject(L, t) {
+  const [i, j, mesh, turn, mirror, base] = t;
+  const g = await instance(L.home, mesh);
+  g.position.set((i + 0.5) * Z.tile + L.shift[0], base, (j + 0.5) * Z.tile + L.shift[2]);
+  g.rotation.y = turn * Math.PI / 2; g.scale.set(mirror ? -1 : 1, 1, 1);
+  g.updateMatrixWorld(true);
+  return g;
+}
+async function buildTiles(l, onOne) {
+  const L = Z.lands[l];
+  if (L._tg) tileGroup.remove(L._tg);
+  L._tg = new THREE.Group(); L._tiles = new Map(); tileGroup.add(L._tg);
+  await pool(L.tiles, 12, async t => { const g = await tileObject(L, t); L._tg.add(g); L._tiles.set(key(t[0], t[1]), g); onOne && onOne(); });
+  if (L.sea !== null) {                             // a coast's still sea, as the build lays it
+    const [W, D] = L.size, m = 400;
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(W * Z.tile + 2 * m, D * Z.tile + 2 * m),
+                               new THREE.MeshBasicMaterial({ color: 0x2c6f8f, transparent: true, opacity: 0.75, depthWrite: false }));
+    sea.rotation.x = -Math.PI / 2; sea.position.set(L.shift[0] + W * Z.tile / 2, L.sea, L.shift[2] + D * Z.tile / 2); sea.renderOrder = 2;
+    sea.userData.sea = true; tileGroup.add(sea);
+  }
+  L._tg.updateMatrixWorld(true);
+}
+// new tiles for some cells: swap their meshes, and let props and the camp ride the new ground
+async function applyTiles(l, tiles, cells) {
+  const L = Z.lands[l], T = Z.tile, s = L.shift, set = new Set(cells.map(([i, j]) => key(i, j)));
+  const riders = [];
+  L.props.forEach((p, k) => {
+    if (!set.has(key(Math.floor(p[1] / T), Math.floor(p[3] / T)))) return;
+    const g = heightAt(p[1] + s[0], p[3] + s[2]);
+    riders.push([k, g === null ? 0 : -p[2] - g]);
+  });
+  L.tiles = tiles;
+  const byCell = new Map(tiles.map(t => [key(t[0], t[1]), t]));
+  for (const c of set) {
+    const old = L._tiles.get(c);
+    if (old) { L._tg.remove(old); L._tiles.delete(c); }
+    const t = byCell.get(c);
+    if (t) { const g = await tileObject(L, t); L._tg.add(g); L._tiles.set(c, g); }
+  }
+  L._tg.updateMatrixWorld(true);
+  for (const [k, dy] of riders) {
+    const p = L.props[k], g = heightAt(p[1] + s[0], p[3] + s[2]);
+    if (g !== null) p[2] = -(g + dy);
+  }
+  for (const o of objects) if (o.land === l) place(o);
+  updateDots(l);
+}
+
+// ---- props and the camp ----
 // a prop: [mesh, x, y (FFXI: down), z, yaw, sx, sy, sz, solid], in its land's frame
 function placeProp(o) {
   const p = Z.lands[o.land].props[o.index], s = S(o.land);
@@ -327,7 +435,6 @@ function marker(color, cone) {
   const m = new THREE.Mesh(cone ? new THREE.ConeGeometry(1.4, 3, 12) : new THREE.CylinderGeometry(0.7, 0.7, 2.2, 10), new THREE.MeshBasicMaterial({ color }));
   m.geometry.translate(0, cone ? 1.5 : 1.1, 0); return m;
 }
-
 async function buildProps(l, onOne) {
   for (let k = objects.length - 1; k >= 0; k--) if (objects[k].kind === 'prop' && objects[k].land === l) objects.splice(k, 1);
   root.remove(propGroups[l]); const g = propGroups[l] = new THREE.Group(); g.visible = layers.props; root.add(g);
@@ -351,15 +458,161 @@ async function buildCamp(l) {
   for (const o of objects) if (o.land === l && o.kind !== 'prop') place(o);
 }
 
+// ---- ground mode: corner dots coloured by level ----
+let paletteLand = -1;               // the land whose levels the palette shows: the one under the view
+const viewLand = () => landAt(controls.target.x, controls.target.z);
+const dotGeo = new THREE.SphereGeometry(1.6, 10, 8);
+const dotMat = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.9 });
+function cornerY(L, i, j) {
+  const h = L.ground[i][j];
+  if (h !== null && h > -999) return h;
+  const y = heightAt(i * Z.tile + L.shift[0], j * Z.tile + L.shift[2]);
+  return y === null ? 0 : y;
+}
+function updateDots(l) {
+  const L = Z.lands[l];
+  if (!L._dots) return;
+  const [W, D] = L.size, lv = L.levels, m = new THREE.Matrix4(), c = new THREE.Color();
+  let k = 0;
+  for (let i = 0; i <= W; i++) for (let j = 0; j <= D; j++, k++) {
+    const h = L.ground[i][j], sea = h !== null && h <= -999, edge = i === 0 || j === 0 || i === W || j === D;
+    m.makeTranslation(i * Z.tile + L.shift[0], cornerY(L, i, j) + 0.5, j * Z.tile + L.shift[2]);
+    if (sea || edge) m.scale(new THREE.Vector3(0, 0, 0));
+    L._dots.setMatrixAt(k, m);
+    c.setHex(h === null ? 0x80868f : LEVEL_COLORS[Math.max(0, lv.indexOf(h)) % LEVEL_COLORS.length]);
+    L._dots.setColorAt(k, c);
+  }
+  L._dots.instanceMatrix.needsUpdate = true; L._dots.instanceColor.needsUpdate = true;
+}
+function showDots(on) {
+  Z.lands.forEach((L, l) => {
+    if (!L.frozen) return;
+    if (on && !L._dots) {
+      const [W, D] = L.size;
+      L._dots = new THREE.InstancedMesh(dotGeo, dotMat, (W + 1) * (D + 1));
+      L._dots.renderOrder = 5; root.add(L._dots); updateDots(l);
+    }
+    if (L._dots) L._dots.visible = on;
+  });
+}
+function renderLevels() {
+  paletteLand = viewLand();
+  const lv = Z.lands[paletteLand].levels, box = $('levels');
+  if (paint !== null && !lv.includes(paint)) paint = null;
+  box.innerHTML = '';
+  const add = (value, label, color) => {
+    const b = document.createElement('button');
+    b.innerHTML = `<i style="background:#${color.toString(16).padStart(6, '0')}"></i>${label}`;
+    b.classList.toggle('on', paint === value);
+    b.onclick = () => { paint = value; renderLevels(); };
+    box.appendChild(b);
+  };
+  lv.forEach((v, k) => add(v, String(v), LEVEL_COLORS[k % LEVEL_COLORS.length]));
+  add(null, TEXT.wall, 0x80868f);
+}
+const hover = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false }));
+hover.renderOrder = 6; hover.visible = false; scene.add(hover);
+const cellBox = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffb030, depthTest: false }));
+cellBox.renderOrder = 6; cellBox.visible = false; scene.add(cellBox);
+// what the pointer is over in ground mode: a corner (near one) or a tile
+function groundTarget(p) {
+  const l = landAt(p.x, p.z), L = Z.lands[l], T = Z.tile;
+  const fx = (p.x - L.shift[0]) / T, fz = (p.z - L.shift[2]) / T, [W, D] = L.size;
+  if (fx < 0 || fz < 0 || fx > W || fz > D) return null;
+  const ci = Math.round(fx), cj = Math.round(fz);
+  if (Math.hypot(fx - ci, fz - cj) * T < 10) return { kind: 'corner', land: l, i: ci, j: cj };
+  return { kind: 'cell', land: l, i: Math.floor(fx), j: Math.floor(fz) };
+}
+function outline(line, t, color) {
+  const L = Z.lands[t.land], T = Z.tile, s = L.shift;
+  let pts;
+  if (t.kind === 'corner') {
+    const x = t.i * T + s[0], z = t.j * T + s[2], y = cornerY(L, t.i, t.j) + 0.6;
+    pts = Array.from({ length: 16 }, (_, k) => new THREE.Vector3(x + 4 * Math.cos(k * Math.PI / 8), y, z + 4 * Math.sin(k * Math.PI / 8)));
+  } else {
+    pts = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => {
+      const x = (t.i + a) * T + s[0], z = (t.j + b) * T + s[2];
+      return new THREE.Vector3(x, (heightAt(x - Math.sign(a - 0.5) * 0.5, z - Math.sign(b - 0.5) * 0.5) ?? 0) + 0.6, z);
+    });
+  }
+  line.geometry.setFromPoints(pts); line.material.color.set(color); line.visible = true;
+}
+
+function paintCorner(t) {
+  const L = Z.lands[t.land], [W, D] = L.size;
+  if (t.i <= 0 || t.j <= 0 || t.i >= W || t.j >= D) { toast(TEXT.edge); return false; }
+  const h = L.ground[t.i][t.j];
+  if (h === paint || (h !== null && h <= -999)) return false;
+  L.ground[t.i][t.j] = paint;
+  updateDots(t.land);
+  return true;
+}
+async function solveGround(l, before) {
+  const L = Z.lands[l];
+  busy = true; toast(TEXT.solving);
+  try {
+    const r = await post('/api/ground', { zone: Z.zone, land: l, ground: L.ground, tiles: L.tiles });
+    await applyTiles(l, r.tiles, r.changed);
+    changed(l); toast(TEXT.tiles(r.changed.length));
+  } catch (e) {
+    L.ground = before; updateDots(l); undoStack.pop(); showDirty();
+    toast(e.message.startsWith('no tile fits') ? TEXT.noFit : e.message, true);
+  }
+  busy = false;
+}
+
+async function selectCell(t) {
+  select(null);
+  cellSel = t ? { ...t, options: null, at: -1 } : null;
+  if (!t) { cellBox.visible = false; showCell(); return; }
+  outline(cellBox, t, 0xffb030);
+  showCell();
+  const L = Z.lands[t.land];
+  try {
+    const r = await post('/api/tile', { zone: Z.zone, land: t.land, ground: L.ground, tiles: L.tiles, cell: [t.i, t.j] });
+    if (cellSel && cellSel.i === t.i && cellSel.j === t.j) {
+      const cur = L.tiles.find(x => x[0] === t.i && x[1] === t.j);
+      cellSel.options = r.options;
+      cellSel.at = cur ? r.options.findIndex(o => o[0] === cur[2] && o[1] === cur[3] && o[2] === cur[4] && o[3] === cur[5]) : -1;
+      showCell();
+    }
+  } catch (e) { toast(e.message, true); }
+}
+function showCell() {
+  const box = $('inspect');
+  if (!cellSel) { if (!selected) box.hidden = true; return; }
+  const L = Z.lands[cellSel.land], cur = L.tiles.find(x => x[0] === cellSel.i && x[1] === cellSel.j);
+  const n = cellSel.options ? cellSel.options.length : 0;
+  box.innerHTML = `<div class="title mesh"></div><div class="sub">${Z.lands.length > 1 ? L.name : Z.name} · ${cellSel.i}, ${cellSel.j}</div>
+    <div class="grid">${cur ? `<span>Turn</span><span>${cur[3] * 90}°${cur[4] ? ' mirrored' : ''}</span><span>Height</span><span>${cur[5]}</span>` : ''}
+    ${cellSel.options ? `<span>${TEXT.tile}</span><span>${TEXT.variant(cellSel.at + 1, n)}</span>` : ''}</div>
+    <div class="row"><button id="cPrev" ${n > 1 ? '' : 'disabled'}>${TEXT.prev}</button><button id="cNext" ${n > 1 ? '' : 'disabled'}>${TEXT.next}</button></div>`;
+  box.querySelector('.title').textContent = cur ? cur[2] : '';
+  box.hidden = false;
+  $('cPrev').onclick = () => cycle(-1);
+  $('cNext').onclick = () => cycle(1);
+}
+async function cycle(d) {
+  const c = cellSel;
+  if (!c || !c.options || c.options.length < 2 || busy) return;
+  const L = Z.lands[c.land];
+  c.at = (c.at + d + c.options.length) % c.options.length;
+  const [mesh, turn, mirror, base] = c.options[c.at];
+  snapshot();
+  const tiles = L.tiles.map(t => (t[0] === c.i && t[1] === c.j) ? [c.i, c.j, mesh, turn, mirror, base] : t);
+  await applyTiles(c.land, tiles, [[c.i, c.j]]);
+  changed(c.land); showCell();
+}
+
 // ---- loading ----
 function center(html) { $('center').innerHTML = html; $('center').hidden = !html; }
-function ready(on) { $('marksBtn').disabled = $('addBtn').disabled = !on; }
+function ready(on) { $('marksBtn').disabled = $('addBtn').disabled = $('buildBtn').disabled = !on; }
 function clearScene() {
   for (const o of objects) o.tag && o.tag.remove();
-  objects.length = 0; select(null); undoStack.length = 0; dirtyLands.clear(); dirtyMarks = false; edits = 0; showDirty();
+  objects.length = 0; select(null); selectCell(null); undoStack.length = 0; dirtyLands.clear(); dirtyMarks = false; edits = 0; showDirty();
   scene.remove(root); root = new THREE.Group(); scene.add(root);
   tileGroup = new THREE.Group(); root.add(tileGroup);
-  propGroups.length = 0; campGroups.length = 0;
+  propGroups.length = 0; campGroups.length = 0; hover.visible = false; lastBuild = null;
 }
 async function loadZone(name, cam) {
   clearScene(); ready(false);
@@ -376,33 +629,19 @@ async function loadZone(name, cam) {
   let done = 0;
   const tick = setInterval(() => center(TEXT.loading(done, total)), 150);
   tileGroup.visible = layers.tiles;
-  for (const L of Z.lands) {                          // tiles: [i, j, mesh, turn, mirrored, base]
-    await pool(L.tiles, 12, async ([i, j, mesh, turn, mirror, base]) => {
-      const g = await instance(L.home, mesh);
-      g.position.set((i + 0.5) * Z.tile + L.shift[0], base, (j + 0.5) * Z.tile + L.shift[2]);
-      g.rotation.y = turn * Math.PI / 2; g.scale.set(mirror ? -1 : 1, 1, 1);
-      tileGroup.add(g); done++;
-    });
-    if (L.sea !== null) {                             // a coast's still sea, as the build lays it
-      const [W, D] = L.size, m = 400;
-      const sea = new THREE.Mesh(new THREE.PlaneGeometry(W * Z.tile + 2 * m, D * Z.tile + 2 * m),
-                                 new THREE.MeshBasicMaterial({ color: 0x2c6f8f, transparent: true, opacity: 0.75, depthWrite: false }));
-      sea.rotation.x = -Math.PI / 2; sea.position.set(L.shift[0] + W * Z.tile / 2, L.sea, L.shift[2] + D * Z.tile / 2); sea.renderOrder = 2;
-      tileGroup.add(sea);
-    }
-  }
-  tileGroup.updateMatrixWorld(true);
+  for (const l of Z.lands.keys()) await buildTiles(l, () => done++);
   for (const l of Z.lands.keys()) { await buildProps(l, () => done++); await buildCamp(l); }
   clearInterval(tick); center('');
   if (Z.lands.some(L => L.compound)) toast(TEXT.compound);
   look(cam || autoMarks()[0].cam);
+  renderLevels(); setMode(mode);
   renderMarks(); ready(true);
 }
 async function freeze() {
   if (!confirm(TEXT.freezeAsk(Z.name))) return;
   const t0 = Date.now();
   const tick = setInterval(() => center(TEXT.freezing(Math.round((Date.now() - t0) / 1000))), 500);
-  try { await get('/api/freeze', { method: 'POST', body: JSON.stringify({ zone: Z.zone }) }); toast(TEXT.frozen); }
+  try { await post('/api/freeze', { zone: Z.zone }); toast(TEXT.frozen); }
   catch (e) { toast(e.message, true); }
   clearInterval(tick); loadZone(Z.zone);
 }
@@ -464,15 +703,47 @@ function renderAdd() {
 }
 async function addProp(l, name) {
   const L = Z.lands[l], t = controls.target, g = heightAt(t.x, t.z) ?? t.y;
-  snapshot();
+  setMode('objects'); snapshot();
   L.props.push([name, t.x - L.shift[0], -g, t.z - L.shift[2], 0, 1, 1, 1, false]);
   await buildProps(l); select(objects.find(o => o.kind === 'prop' && o.land === l && o.index === L.props.length - 1)); changed(l);
 }
 async function addHouse(l, t) {
   const L = Z.lands[l];
-  snapshot();
+  setMode('objects'); snapshot();
   L.camp.houses.push({ anchor: t.anchor, variant: t.variant, x: controls.target.x - L.shift[0], z: controls.target.z - L.shift[2], yaw: 0 });
   await buildCamp(l); select(objects.find(o => o.kind === 'house' && o.land === l && o.index === L.camp.houses.length - 1)); changed(l);
+}
+
+// ---- building: the budget (check) or a full build into the client (install) ----
+function meter(label, have, most, unit, digits) {
+  const pct = Math.min(100, 100 * have / most), cls = pct > 95 ? 'over' : pct > 85 ? 'warn' : '';
+  const f = v => v.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  return `<div class="meter"><div class="label"><span>${label}</span><span>${f(have)} / ${f(most)}${unit} · ${Math.round(pct)}%</span></div>
+          <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div></div>`;
+}
+function renderBuild(running) {
+  const b = lastBuild && lastBuild.budget;
+  $('build').innerHTML = `${running ? `<div class="note">${running}</div>` : ''}
+    ${b ? meter(TEXT.zonedef, b.zonedef, b.zonedef_max, ' MB', 2) + meter(TEXT.cells, b.cells, b.cells_max, '', 0) +
+          `<div class="note">${TEXT.size} ${b.mb} MB · ${TEXT.objects} ${b.objects.toLocaleString()}</div>`
+        : (running ? '' : `<div class="note">${TEXT.notBuilt}</div>`)}
+    ${lastBuild && !running ? `<div class="note">${TEXT.built(lastBuild.seconds)}</div>` : ''}
+    <div class="row"><button id="bCheck" ${running ? 'disabled' : ''}>${TEXT.check}</button><button id="bInstall" ${running ? 'disabled' : ''}>${TEXT.install}</button></div>`;
+  if (!running) { $('bCheck').onclick = () => build('check'); $('bInstall').onclick = () => build('install'); }
+}
+async function build(kind) {
+  if (kind === 'install' && !confirm(TEXT.installAsk(Z.name))) return;
+  if (edits) { await save(); if (edits) return; }
+  const t0 = Date.now();
+  const tick = setInterval(() => renderBuild(TEXT.building(Math.round((Date.now() - t0) / 1000))), 500);
+  try {
+    lastBuild = await post('/api/build', { zone: Z.zone, mode: kind });
+    if (kind === 'install') toast(TEXT.installed);
+  } catch (e) {
+    lastBuild = e.data && e.data.log ? e.data : lastBuild;
+    toast(e.message, true);
+  }
+  clearInterval(tick); renderBuild();
 }
 
 // ---- selection and the inspector ----
@@ -481,7 +752,7 @@ function select(o) {
   for (const x of objects) x.tag && x.tag.classList.toggle('sel', x === o);
   if (boxHelper) { scene.remove(boxHelper); boxHelper = null; }
   const box = $('inspect');
-  if (!o) { box.hidden = true; return; }
+  if (!o) { if (!cellSel) box.hidden = true; return; }
   boxHelper = new THREE.BoxHelper(o.obj, o.bad ? 0xff4030 : 0xffb030); scene.add(boxHelper);
   const L = Z.lands[o.land], p = o.obj.position;
   let title, yaw = null;
@@ -541,17 +812,20 @@ async function act(what, opt = {}) {
 }
 
 async function undo() {
-  if (!undoStack.length) return;
+  if (!undoStack.length || busy) return;
   const snap = JSON.parse(undoStack.pop());
-  select(null);
+  select(null); selectCell(null);
   for (const [l, s] of snap.entries()) {
     if (!s) continue;
     const L = Z.lands[l];
+    const tilesChanged = JSON.stringify(L.tiles) !== JSON.stringify(s.tiles);
     const propsCount = L.props.length !== s.props.length, housesCount = L.camp && s.camp && L.camp.houses.length !== s.camp.houses.length;
-    L.props = s.props; L.camp = s.camp;
+    L.props = s.props; L.camp = s.camp; L.ground = s.ground;
+    if (tilesChanged) { L.tiles = s.tiles; await buildTiles(l); }
     if (propsCount) await buildProps(l);
     if (housesCount) await buildCamp(l);
     for (const o of objects) if (o.land === l) place(o);
+    updateDots(l);
   }
   edits = Math.max(0, edits - 1); showDirty();
 }
@@ -559,18 +833,28 @@ async function undo() {
 async function save() {
   if (!Z || !edits) return;
   const lands = {};
-  for (const l of dirtyLands) lands[l] = { props: Z.lands[l].props, camp: Z.lands[l].camp };
+  for (const l of dirtyLands) { const L = Z.lands[l]; lands[l] = { props: L.props, camp: L.camp, tiles: L.tiles, ground: L.ground }; }
   const body = { zone: Z.zone, lands };
   if (dirtyMarks) body.bookmarks = Z.bookmarks;
   try {
-    await get('/api/zone', { method: 'POST', body: JSON.stringify(body) });
+    await post('/api/zone', body);
     dirtyLands.clear(); dirtyMarks = false; edits = 0; showDirty(); toast(TEXT.saved);
   } catch (e) { toast(e.message, true); }
 }
 
+// ---- modes ----
+function setMode(m) {
+  mode = m;
+  for (const b of document.querySelectorAll('#mode button')) b.classList.toggle('on', b.dataset.mode === m);
+  $('levels').hidden = m !== 'ground';
+  if (Z && Z.frozen) showDots(m === 'ground');
+  if (m === 'ground') select(null); else selectCell(null);
+  hover.visible = false;
+}
+
 // ---- picking and dragging ----
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
-let dragging = null, dragDy = 0, dragged = false;
+let dragging = null, dragDy = 0, dragged = false, stroke = null, downAt = null;
 function pick(e) { mouse.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); ray.setFromCamera(mouse, camera); }
 function objectAt(e) {
   pick(e);
@@ -582,10 +866,23 @@ function objectAt(e) {
   }
   return null;
 }
-function groundAt(e) { pick(e); const hit = ray.intersectObject(tileGroup, true)[0]; return hit ? hit.point : null; }
+function groundAt(e) {
+  pick(e);
+  const hit = ray.intersectObjects(Z.lands.map(L => L._tg).filter(Boolean), true)[0];
+  return hit ? hit.point : null;
+}
 renderer.domElement.addEventListener('pointerdown', e => {
   closePops();
-  if (e.button !== 0 || !Z) return;
+  if (e.button !== 0 || !Z || !Z.frozen || busy) return;
+  downAt = [e.clientX, e.clientY];
+  if (mode === 'ground') {
+    const p = groundAt(e), t = p && groundTarget(p);
+    if (!t || t.kind !== 'corner') return;            // a tile: selected on click (pointerup)
+    controls.enabled = false;
+    stroke = { land: t.land, before: JSON.parse(JSON.stringify(Z.lands[t.land].ground)), any: false };
+    if (paintCorner(t)) stroke.any = true;
+    return;
+  }
   const o = objectAt(e);
   if (!o) return;
   select(o); dragging = o; dragged = false; controls.enabled = false;
@@ -595,6 +892,13 @@ renderer.domElement.addEventListener('pointerdown', e => {
   }
 });
 addEventListener('pointermove', e => {
+  if (!Z || !Z.frozen || e.target !== renderer.domElement && !dragging && !stroke) return;
+  if (mode === 'ground') {
+    const p = groundAt(e), t = p && groundTarget(p);
+    if (stroke) { if (t && t.kind === 'corner' && t.land === stroke.land && paintCorner(t)) stroke.any = true; }
+    if (t) outline(hover, t, t.kind === 'corner' ? 0xffffff : 0x9fd0ff); else hover.visible = false;
+    return;
+  }
   if (!dragging) return;
   const w = groundAt(e); if (!w) return;
   if (!dragged) { snapshot(); dragged = true; }
@@ -605,20 +909,43 @@ addEventListener('pointermove', e => {
   else L.camp.spots[o.index] = [x, z];
   place(o); refreshSel();
 });
-addEventListener('pointerup', () => { if (dragging && dragged) changed(dragging.land); dragging = null; controls.enabled = true; });
+addEventListener('pointerup', e => {
+  const click = downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 4;
+  downAt = null;
+  if (stroke) {
+    const s = stroke; stroke = null; controls.enabled = true;
+    if (s.any) {                                      // the stroke as one undo step, then re-laid
+      const now = Z.lands[s.land].ground; Z.lands[s.land].ground = s.before; snapshot(); Z.lands[s.land].ground = now;
+      solveGround(s.land, s.before);
+    }
+    return;
+  }
+  if (mode === 'ground' && click && e.target === renderer.domElement && Z && Z.frozen && !busy) {
+    const p = groundAt(e), t = p && groundTarget(p);
+    selectCell(t && t.kind === 'cell' ? t : null);
+    return;
+  }
+  if (dragging && dragged) changed(dragging.land);
+  dragging = null; controls.enabled = true;
+});
 renderer.domElement.addEventListener('dblclick', e => {
-  const p = groundAt(e); if (!p) return;
+  const p = Z && groundAt(e); if (!p) return;
   const d = new THREE.Vector3().subVectors(camera.position, controls.target);
   controls.target.copy(p); camera.position.copy(p).add(d); controls.update();
 });
 
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !Z) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !Z || !Z.frozen) return;
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k === 's') { e.preventDefault(); save(); return; }
   if (ctrl && k === 'z') { e.preventDefault(); undo(); return; }
+  if (k === 'escape') { closePops(); select(null); selectCell(null); return; }
+  if (mode === 'ground') {
+    if (k === '[') cycle(-1);
+    if (k === ']') cycle(1);
+    return;
+  }
   if (ctrl && k === 'd') { e.preventDefault(); act('copy'); return; }
-  if (k === 'escape') { closePops(); select(null); return; }
   if (k === 'q' || k === 'e') act('turn', { step: (e.shiftKey ? 5 : 15) * Math.PI / 180 * (k === 'q' ? 1 : -1) });
   if (k === 'r' || k === 'f') act('raise', { step: (k === 'r' ? 1 : -1) * (e.shiftKey ? 0.05 : 0.25) });
   if (k === 'g') act('ground');
@@ -626,21 +953,21 @@ addEventListener('keydown', e => {
 });
 
 // ---- the bar ----
-function closePops(except) { for (const id of ['marks', 'add', 'keys']) if (id !== except) $(id).hidden = true; }
+function closePops(except) { for (const id of ['marks', 'add', 'keys', 'build']) if (id !== except) $(id).hidden = true; }
 $('marksBtn').onclick = () => {
-  if (!Z || !Z.frozen) return;
   const m = $('marks'); closePops('marks'); m.style.left = $('marksBtn').offsetLeft + 'px'; m.hidden = !m.hidden;
 };
 $('addBtn').onclick = () => {
-  if (!Z || !Z.frozen) return;
   closePops('add'); $('add').hidden = !$('add').hidden;
   if (!$('add').hidden) { renderAdd(); $('search').focus(); }
 };
+$('buildBtn').onclick = () => { closePops('build'); $('build').hidden = !$('build').hidden; if (!$('build').hidden && !$('build').innerHTML) renderBuild(); };
 $('keysBtn').onclick = () => { closePops('keys'); $('keys').hidden = !$('keys').hidden; };
 $('search').oninput = renderAdd;
 $('search').onkeydown = e => { if (e.key === 'Escape') { closePops(); $('search').blur(); } };
 $('save').onclick = save;
 $('undo').onclick = undo;
+for (const b of document.querySelectorAll('#mode button')) b.onclick = () => setMode(b.dataset.mode);
 for (const b of document.querySelectorAll('.chip')) b.onclick = () => {
   const k = b.dataset.layer; layers[k] = !layers[k]; b.classList.toggle('on', layers[k]);
   tileGroup.visible = layers.tiles;
@@ -649,6 +976,7 @@ for (const b of document.querySelectorAll('.chip')) b.onclick = () => {
 };
 $('zone').onchange = () => {
   if (edits && !confirm(TEXT.discard)) { $('zone').value = Z.zone; return; }
+  $('build').innerHTML = '';
   loadZone($('zone').value);
 };
 addEventListener('beforeunload', e => { if (edits) { e.preventDefault(); e.returnValue = ''; } });
@@ -657,6 +985,7 @@ addEventListener('beforeunload', e => { if (edits) { e.preventDefault(); e.retur
 const v = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   controls.update();
+  if (mode === 'ground' && Z && Z.frozen && viewLand() !== paletteLand) renderLevels();
   if (boxHelper) boxHelper.update();
   renderer.render(scene, camera);
   const show = layers.tags && layers.camp;
