@@ -15,7 +15,7 @@ import numpy as np
 from .layout import wall_floor
 
 
-def compatibility(cands, side_tol, look_misses=1):
+def compatibility(cands, side_tol, look_misses=1, looks_too=True):
     """(E, N): E[a, b] when b can sit east of a, N[a, b] when b can sit north of a: the shared
     side's heights agree within side_tol, and so does what's on the surface there (the same
     textures on top at all but look_misses samples: a footpath carries on across the seam)."""
@@ -44,6 +44,8 @@ def compatibility(cands, side_tol, look_misses=1):
         A = np.array([enc(c["looks"][side]) for c in cands])
         B = np.array([enc(c["looks"][other][::-1]) for c in cands])
         return (A[:, None, :] != B[None, :, :]).sum(2) <= look_misses
+    if not looks_too:                                   # the shapes only (a seam against a kept tile)
+        return agree(stack("e"), stack("w")), agree(stack("n"), stack("s"))
     return (agree(stack("e"), stack("w")) & looks("e", "w"),
             agree(stack("n"), stack("s")) & looks("n", "s"))
 
@@ -64,7 +66,8 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
 
     fixed: {(i, j): candidate} cells that keep that pose (an editor's re-solve of a few cells: the
     rest stay as they are); with repairs=0 no corner is moved. domains: return ({cell: bool mask},
-    candidates) after propagation instead of solving (the poses each cell can still take)."""
+    candidates) after propagation instead of solving (the poses each cell can still take);
+    domains="raw": before it, by each cell's own corners alone."""
     from .kit import feature
     W, D = ground.shape[0] - 1, ground.shape[1] - 1
     nets = nets or {}
@@ -76,8 +79,14 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
                           if not (avoid and c["label"].startswith(avoid)) or any(c["links"].get(f) for f in netf)
                           or c["label"].startswith(tuple((require or {}).values()) or ("\0",))]
         kit["_E"], kit["_N"] = compatibility(kit["_filler"], side_tol)
+        kit.pop("_E0", None)
         kit["_compat_key"] = key
     cands, E, N = kit["_filler"], kit["_E"], kit["_N"]
+    if fixed and "_E0" not in kit:
+        # against a kept tile only the shapes must meet: kept tiles come from wherever (a real zone's
+        # own seams don't always pass the surface test), and a gap is what matters
+        kit["_E0"], kit["_N0"] = compatibility(cands, side_tol, looks_too=False)
+    E0, N0 = (kit["_E0"], kit["_N0"]) if fixed else (E, N)
     corners = np.array([c["corners"] for c in cands])
     # cells kept for something built on them (an outpost): only tiles whose surface is level
     flat_cells = set(map(tuple, cfg.get("flat_cells", [])))
@@ -176,6 +185,8 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
             else:
                 dom[c] = d
     solve.repaired = ground
+    if domains == "raw":                                # each cell's poses by its own corners alone
+        return dom, cands
     if fixed:
         index = {id(c): k for k, c in enumerate(cands)}
         for c, cand in fixed.items():
@@ -187,13 +198,17 @@ def solve(ground, kit, cfg, rng, nets=None, slopes=None, tol=1.2, side_tol=0.5, 
     def want(i, j):
         return [None if np.isnan(x) else float(x) for x in four(ground, i, j)]
 
+    pinned = set(fixed or ())                           # kept as they are: they constrain, never get judged
+
     def propagate(dom, queue):
         while queue:
             i, j = queue.pop()
             d = dom[(i, j)]
-            for (di, dj), M, forward in (((1, 0), E, True), ((-1, 0), E, False), ((0, 1), N, True), ((0, -1), N, False)):
+            src = (i, j) in pinned
+            for (di, dj), M, forward in (((1, 0), E0 if src else E, True), ((-1, 0), E0 if src else E, False),
+                                         ((0, 1), N0 if src else N, True), ((0, -1), N0 if src else N, False)):
                 n = (i + di, j + dj)
-                if n not in dom:
+                if n not in dom or n in pinned:
                     continue
                 nd = dom[n] & (M[d].any(0) if forward else M[:, d].any(1))
                 if nd.sum() < dom[n].sum():

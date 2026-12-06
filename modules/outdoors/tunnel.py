@@ -10,9 +10,11 @@ what's walked on (it climbs evenly: the field is a plane there).
                "top": 40, "bottom": -14, "voxel": 2,
                "rough": 3,                           how far the faces wander (yalms)
                "wall": ["quf_wll1", 10], "ground": ["quf_f1", 10],   texture and yalms it spans
-               "tunnel": {"path": [[x, z], ...], "floor": [3.6, 20.2], "width": 8, "height": 7}}]
+               "tunnel": {"path": [[x, z], ...], "floor": [3.6, 20.2], "width": 8, "height": 7},
+               "solid": true}]                       false: drawn only (a backdrop, fenced instead)
 
-Frames: world (the zone's own, after the layout's shift), y up.
+Frames: world (the zone's own, after the layout's shift), y up; with "frame": "land", the land's own
+frame (moved with the land: its way in to the origin, a region onto its island).
 """
 import math
 

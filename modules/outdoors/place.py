@@ -191,6 +191,15 @@ def buildings(spec, placed, kit, nets, rng, name_of, keep_clear, base_dat):
         near_bridge = {(int(math.floor(x / TILE)), int(math.floor(z / TILE))) for x, z, _ in keep_clear}
         boxes = B.sites(ground, placed, feats | near_bridge, cfg.get("level", 2.0), int(cfg.get("sites", 1)),
                         tuple(cfg.get("need", [3, 3])), tuple(cfg.get("most", [6, 5])))
+        if not boxes and town.get("fixed") and cfg.get("layout") == "hamlet":
+            # a camp laid by hand stands where it was put: its own site, round its fire and houses
+            fx = town["fixed"]
+            xs = [fx["fire"][0]] + [h["x"] for h in fx.get("houses", [])] + [p[0] for p in fx.get("spots", [])]
+            zs = [fx["fire"][1]] + [h["z"] for h in fx.get("houses", [])] + [p[1] for p in fx.get("spots", [])]
+            fh = ground.at([fx["fire"][0]], [fx["fire"][1]])[0]
+            boxes = [(int(math.floor(min(xs) / TILE)) - 1, int(math.floor(min(zs) / TILE)) - 1,
+                      int(math.floor(max(xs) / TILE)) + 2, int(math.floor(max(zs) / TILE)) + 2,
+                      0.0 if np.isnan(fh) else float(fh))]
         if not boxes:
             print("  buildings: no level stretch big enough for a town")
             return none

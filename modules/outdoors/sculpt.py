@@ -30,9 +30,11 @@ def _land(fr, kit):
     return land
 
 
-def resolve(fr, ground, kit, cfg, rings=2, seed=None):
+def resolve(fr, ground, kit, cfg, rings=2, seed=None, repairs=0):
     """The land's tiles for new corner heights (ground: (W+1) x (D+1), NaN a wall). Returns
-    (tiles in the frozen block's form, the cells that changed). Raises ValueError if no tile fits."""
+    (tiles in the frozen block's form, the cells that changed). Raises ValueError if no tile fits.
+    repairs: let the solver move that many corners where nothing fits (an editor's edit keeps its
+    corners: 0); the corners as laid are then in resolve.ground."""
     land = _land(fr, kit)
     W, D = land["W"], land["D"]
     ground = np.array(ground, float)
@@ -40,13 +42,17 @@ def resolve(fr, ground, kit, cfg, rings=2, seed=None):
         raise ValueError("ground is the wrong size")
     placed = land["placed"]
     nets = _nets(kit, cfg, placed)
-    # cells whose tile the solver's own rules no longer allow (a wall corner wants a cliff top, a
-    # floor its height), cells with land where there was none, and cells gone to sea or rock
+    # cells whose tile no longer fits its own corners (a wall corner wants a cliff top, a floor its
+    # height), cells with land where there was none, and cells gone to sea or rock; how a cell
+    # meets its neighbours is the re-solve's business (kept tiles constrain it, never get judged)
     dom, cands = S.solve(ground, kit, cfg, random.Random(0), nets, land["slopes"], repairs=0,
-                         skip=land["skip"], domains=True)
+                         skip=land["skip"], domains="raw")
     index = {id(c): k for k, c in enumerate(cands)}
-    bad = {c for c, t in placed.items() if c not in dom or index.get(id(t)) is None or not dom[c][index[id(t)]]}
+    kept = land["skip"]                                 # tiles out of the solver's way (rock), left as they are
+    bad = {c for c, t in placed.items() if c not in kept and
+           (c not in dom or index.get(id(t)) is None or not dom[c][index[id(t)]])}
     bad |= {c for c in dom if c not in placed}
+    resolve.ground = ground
     if not bad:
         return fr["tiles"], []
     rng = random.Random(seed)
@@ -54,12 +60,14 @@ def resolve(fr, ground, kit, cfg, rings=2, seed=None):
         free = {(a, b) for i, j in bad for a in range(i - ring, i + ring + 1) for b in range(j - ring, j + ring + 1)
                 if 0 <= a < W and 0 <= b < D}
         fixed = {c: t for c, t in placed.items() if c not in free}
-        got, missing = S.solve(ground, kit, cfg, rng, nets, land["slopes"], repairs=0, skip=land["skip"], fixed=fixed)
+        got, missing = S.solve(ground, kit, cfg, rng, nets, land["slopes"], repairs=repairs, skip=land["skip"], fixed=fixed)
         if not missing:
+            resolve.ground = S.solve.repaired
             break
     else:
         i, j = missing[0][:2]
         raise ValueError(f"no tile fits at {i},{j}" if i >= 0 else "no tile fits")
+    got = {**{c: placed[c] for c in kept if c in placed}, **got}
     changed = sorted(c for c in set(got) | set(placed) if got.get(c) is not placed.get(c))
     order = [c for c in placed if c in got] + [c for c in got if c not in placed]   # kept order, new at the end
     tiles = [[int(i), int(j), F._name(got[(i, j)]["name"]), F._turn(got[(i, j)]["rot"]),
