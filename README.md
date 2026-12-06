@@ -226,6 +226,43 @@ the same zone DAT as the seed did. The zone editor edits frozen zones.
 with towns other than a camp can't be frozen yet; `freeze.py --unfreeze` puts a land back on its
 seed.
 
+### Copying parts of a game zone
+
+`modules/outdoors/trace.py` cuts a piece of an existing zone into a frozen land, to use as a
+region of yours (a closed area beside your fields, say):
+
+- `frozen_window(zone, kit, (i0, j0, W, D), start, name_of, edge=None)`: a window of a zone laid
+  on its own kit's tiles (canyons, fields), copied whole: tiles, props, and pieces built like
+  tiles that the kit doesn't lay. With `edge="rock"` the window's outer ring is walled with rock.
+- `frozen_pieces(zone, start, name_of, most=40, box=None, cap=None)`: for zones built of tunnel
+  and room models instead of tiles. The pieces joined to the one at `start` are walked outward,
+  nearest first; with `box` every piece inside it is taken (rooms picked by hand). Where a chosen
+  piece meets one left out, `cap` (a mesh of that zone) is stretched across the opening.
+- `seal(frozen, kit, name_of, cap)`: walls along floor edges that drop into nothing with no wall
+  standing there (steps and ledges are left alone).
+- Big structures copied this way collide with their whole mesh (`"whole"` as a prop's solid flag),
+  so tunnels and halls can be walked through.
+
+`frozen.crop(frozen, camp)` trims a frozen land to the cells its tiles use, without moving
+anything in the zone: every empty cell still widens the collision grid.
+
+Hand-placed pieces (`"pieces"` in the outdoor block, zone coordinates, `modules/outdoors/architecture.py`)
+include `void` (a black panel for a tunnel that leads out of the zone) and `block` (a plain block
+in a palette's stone, to fill an opening; a palette is one texture of a zone, `kits/architecture/`).
+
+### Laying out several lands in one zone
+
+A region's `"offset": [x, z]` places it; a third value raises or sinks it (`[x, z, up]`).
+
+- **The ZoneDef pays for empty space.** The collision grid's cell map covers the zone's whole
+  extent, so lands far apart cost far more than lands close together. Pack them, and crop them.
+- **Stacking doesn't hide anything.** A land under another sees it: the client draws only the
+  front of a surface, so from below the ground vanishes and trees and rocks float overhead. The
+  same goes for neighbours seen from outside their rim. Keep lands apart by about the zone's draw
+  distance, and put closed areas (tunnels, halls) in the gaps between them.
+- The editor shows every land at its real height; picking or bookmarking a land makes its height
+  the one the ground tools use.
+
 ## LPS Studio
 
 Web-based item editor with 3D model preview. Create items, recolor weapon models, edit particle effects, and export LPS configs, all from the browser.

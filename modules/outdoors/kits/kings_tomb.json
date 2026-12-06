@@ -1,0 +1,9 @@
+{
+  "name": "King Ranperre's Tomb",
+  "from": 190,
+  "levels": [0],
+  "step": 10,
+  "wall_rise": 12,
+  "props": {"rise_max": 3.0, "level_wide": 1.0},
+  "notes": {"use": "a tomb built of tunnel and room pieces (ri_tua, ronf2): for copying parts as models (trace.py pieces), not for laying new layouts"}
+}

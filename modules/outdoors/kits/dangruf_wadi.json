@@ -1,0 +1,16 @@
+{
+  "name": "Dangruf Wadi",
+  "from": 191,
+  "levels": [
+    0
+  ],
+  "step": 10,
+  "wall_rise": 12,
+  "props": {
+    "rise_max": 3.0,
+    "level_wide": 1.0
+  },
+  "notes": {
+    "use": "a cave on one floor: ro room and passage pieces with their own walls and roof, all at 0; for copying windows (trace.py --frozen), not for laying new layouts"
+  }
+}
