@@ -436,7 +436,10 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
     for p in scattered:                                     # borrowed: in the props block, not the base's meshes
         o = {"rot": (0.0, p["yaw"], 0.0), "scale": p["scale"], "pos": tuple(np.array(p["pos"]) + shift)}
         objects.append(writer_obj(both, p["name"], o, lod=(10.0, 150.0, 400.0)))
-        if p["solid"]:
+        if p["solid"] == "whole":                          # walked in or on (a cave from another zone)
+            w = T.placed(CL.simplify(both["tris"][p["name"]], 0.3, 1.0) if light else both["tris"][p["name"]], o)
+            col.append(ours(w.reshape(-1, 3, 3), o["scale"]))
+        elif p["solid"]:
             w = T.placed(both["tris"][p["name"]], o).reshape(-1, 3, 3)
             low = (-w[..., 1]).min(1) < -o["pos"][1] + 3.0
             t = both["tris"][p["name"]].reshape(-1, 3)
