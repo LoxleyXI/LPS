@@ -447,7 +447,25 @@ def jetty_collision(length=66.0, width=4.4, deck=3.0):
     return m
 
 
-PIECES = {"wall": wall, "tower": tower, "gatehouse": gatehouse, "jetty": jetty}
+def void(pal, width=8.0, height=7.0, depth=1.0):
+    """A black panel for the end of a tunnel that leads out of the zone (a zone line): its vertex
+    colours are black, so it draws black whatever the palette's texture. Centred on x, z; y from 0."""
+    m = Mesh(pal)
+    m.box(-width / 2, width / 2, 0.0, height, -depth / 2, depth / 2, "smooth", top="smooth", bottom=True,
+          shade=lambda s, t, y: 0.0)
+    return m
+
+
+def block(pal, width=8.0, height=7.0, depth=2.0):
+    """A plain block of the palette's ashlar, finished on every side: an opening filled in.
+    Centred on x, z; y from 0."""
+    m = Mesh(pal)
+    m.box(-width / 2, width / 2, 0.0, height, -depth / 2, depth / 2, "ashlar", top="coping", bottom=True,
+          shade=_shade())
+    return m
+
+
+PIECES = {"wall": wall, "tower": tower, "gatehouse": gatehouse, "jetty": jetty, "void": void, "block": block}
 
 
 def build(name, palette="ronfaure", **kw):
