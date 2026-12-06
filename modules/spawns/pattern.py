@@ -202,9 +202,10 @@ def place(land, types, seed=1, pattern=None, density=None):
                         "facing": float(rng.uniform(-math.pi, math.pi))})
             pts = np.vstack([pts, xz[m][None]])
     sx, sz = land["shift"][0], land["shift"][2]
+    lift = -float(land["shift"][1]) if len(land["shift"]) > 1 else 0.0   # a raised or sunk land; FFXI y is down
     for o in out:
         x, z, hh = o["pos"]
-        o["pos"] = (x + sx, z + sz, hh)
+        o["pos"] = (x + sx, z + sz, hh + lift)
     return out
 
 

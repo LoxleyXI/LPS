@@ -55,8 +55,10 @@ def place(summary, types, seed=1, gap=12.0, slope=0.0):
     """[{"type", "pos": (x, north, height), "facing"}] for every type's "count", spread over the
     zone's level ground, at least `gap` yalms apart."""
     rng = random.Random(seed)
+    lift = 0.0
     if "shift" in summary:
         sx, sz = summary["shift"][0], summary["shift"][2]
+        lift = -float(summary["shift"][1])              # a land raised or sunk (regions.py); FFXI y is down
     else:
         b0 = summary["basins"][0]
         # the layout puts the first basin at the zone's origin (zone.py: shift)
@@ -114,5 +116,5 @@ def place(summary, types, seed=1, gap=12.0, slope=0.0):
                 # on a slope: the surface's height at this very point (local, before the shift)
                 h = float(summary["surface"].at([x - sx], [z - sz])[0])
             taken.append((x, z))
-            out.append({"type": key, "pos": (x, z, h), "facing": rng.uniform(-math.pi, math.pi)})
+            out.append({"type": key, "pos": (x, z, h + lift), "facing": rng.uniform(-math.pi, math.pi)})
     return out

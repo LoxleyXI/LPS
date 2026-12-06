@@ -128,6 +128,8 @@ if mobs_spec:
     # main land's in the same SQL (so its ids stay put)
     for k, (region, land) in enumerate(zip(spec.get("regions", []), summary.get("regions", [])), 1):
         own = {f"r{k}_{key}": t for key, t in (region.get("mobs") or {}).get("types", {}).items()}
+        if not own:                                      # a land without monsters (a dungeon still to fill)
+            continue
         types.update(own)
         placements += put(land, own, region.get("seed", k))
     for i, t in enumerate(types.values()):

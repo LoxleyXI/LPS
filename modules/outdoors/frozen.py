@@ -9,6 +9,7 @@ editor changes it from there.
                "slopes": [[i, j]], "crossings": [...], "patch": [[i, j]] or null, "skip": [[i, j]],
                "tiles": [[i, j, mesh, turn 0-3, mirrored, base]],
                "props": [[mesh, x, y, z, yaw, sx, sy, sz, solid(, zone)]]}
+solid: true (its outline stops you), false, or "whole" (all of it collides: a tunnel walked through)
 
 A prop's mesh is the land's own source zone's unless it names another zone (a tenth value, the
 zone id): such a prop is borrowed from that zone when the land is built.
@@ -49,7 +50,7 @@ def capture(land, props):
         "tiles": [[int(i), int(j), _name(c["name"]), _turn(c["rot"]), c["scale"][0] < 0, float(c["base"])]
                   for (i, j), c in land["placed"].items()],
         "props": [[p["name"] if isinstance(p["name"], str) else _name(p["name"]), *map(float, p["pos"]),
-                   float(p["yaw"]), *map(float, p["scale"]), bool(p["solid"])] + ([int(p["zone"])] if p.get("zone") else [])
+                   float(p["yaw"]), *map(float, p["scale"]), "whole" if p["solid"] == "whole" else bool(p["solid"])] + ([int(p["zone"])] if p.get("zone") else [])
                   for p in props],
     }
 
@@ -141,3 +142,41 @@ def dumps(doc):
             return "[\n" + ",\n".join(f"{pad}  {enc(x, ind + 1)}" for x in v) + f"\n{pad}]"
         return json.dumps(v, ensure_ascii=False)
     return enc(doc, 0) + "\n"
+
+
+def crop(fr, camp=None):
+    """The frozen land trimmed to the cells its tiles use: an edited land often keeps a ring of
+    empty cells round it, and every empty cell still widens the zone's collision grid (the cell
+    map spans the whole zone). Cell lists, corners and props move with the crop and the first
+    basin with them, so the land stays where it was in the zone; `camp` (a fixed camp block, in
+    the land's frame) moves too. Returns (the cropped block, (ci, cj) the cells taken off)."""
+    if not fr["tiles"]:
+        return fr, (0, 0)
+    ci = min(t[0] for t in fr["tiles"])
+    cj = min(t[1] for t in fr["tiles"])
+    W = max(t[0] for t in fr["tiles"]) - ci + 1
+    D = max(t[1] for t in fr["tiles"]) - cj + 1
+    from .kit import TILE
+    dx, dz = ci * TILE, cj * TILE
+
+    def cells(lst):
+        return [[c[0] - ci, c[1] - cj, *c[2:]] for c in lst if 0 <= c[0] - ci < W and 0 <= c[1] - cj < D]
+    out = dict(fr)
+    out["size"] = [W, D]
+    out["tiles"] = [[t[0] - ci, t[1] - cj, *t[2:]] for t in fr["tiles"]]
+    out["ground"] = [col[cj:cj + D + 1] for col in fr["ground"][ci:ci + W + 1]]
+    out["basins"] = [[b[0] - ci, b[1] - cj, *b[2:]] for b in fr["basins"]]
+    out["nets"] = {k: cells(v) for k, v in fr["nets"].items()}
+    for k in ("slopes", "skip"):
+        out[k] = cells(fr.get(k) or [])
+    out["patch"] = fr.get("patch") and (cells(fr["patch"]) or None)
+    out["props"] = [[p[0], p[1] - dx, p[2], p[3] - dz, *p[4:]] for p in fr["props"]]
+    if camp:
+        camp["fire"] = [camp["fire"][0] - dx, camp["fire"][1] - dz]
+        for h in camp.get("houses", []):
+            h["x"] -= dx
+            h["z"] -= dz
+        for s in camp.get("spots", []):
+            s[0] -= dx
+            s[1] -= dz
+    return out, (ci, cj)

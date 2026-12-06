@@ -13,6 +13,9 @@ a texture outside "model" loses its alpha), so a "recolor" block's "texture_over
 each region on its own ({"model   x1*": {"hue": 200}}).
 
 Islands lie apart (offset, in yalms): further than the draw distance, nobody sees the next one.
+A third value lifts or sinks a region ([x, z, up]): a closed area (a cave's rooms) can sit under
+another land instead of beside it. Empty space between islands isn't free: the collision grid
+spans the whole zone, so the further apart they lie, the larger the ZoneDef.
 The sky, light, fog and weather are the main zone's (one environment per zone).
 """
 import numpy as np

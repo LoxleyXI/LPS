@@ -253,6 +253,8 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
     off = settings.get("_offset")                       # a region's island (regions.py), in yalms
     if off:
         shift = shift + np.round(np.array([off[0], 0.0, off[1]]) / TILE) * TILE
+        if len(off) > 2:                                 # and this far up (below: negative); FFXI y is down
+            shift[1] = -float(off[2])
 
     objects, col = [], []
     used = set()
@@ -446,10 +448,13 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
         o = {"rot": (0.0, p["yaw"], 0.0), "scale": p["scale"], "pos": tuple(np.array(p["pos"]) + shift)}
         objects.append(writer_obj(kit, p["name"], o, lod=(10.0, 150.0, 400.0)))
         used.add(p["name"])
-        if p["solid"]:
+        if p["solid"] == "whole":                          # walked in or on (a tunnel): all of it
+            w = T.placed(CL.tile_collision(kit, p["name"], light) if light else kit["tris"][p["name"]], o)
+            col.append(ours(w.reshape(-1, 3, 3), o["scale"]))
+        elif p["solid"]:
             w = T.placed(kit["tris"][p["name"]], o).reshape(-1, 3, 3)
             low = (-w[..., 1]).min(1) < -o["pos"][1] + 3.0      # only what you walk into: trunks and
-            col.append(ours(w[low], o["scale"]))               # bases, not canopies overhead
+            col.append(ours(w[low], o["scale"]))   # bases, not canopies
     piece_tex = {}
     for piece in settings.get("pieces", []):            # our own pieces, placed by hand (architecture.py)
         from . import architecture as A
@@ -503,9 +508,34 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
     for spec in settings.get("rocks", []):              # our own rock in reserved cells (tunnel.py)
         from . import tunnel
         from .scene import textures_by_short
+        if spec.get("frame") == "land":                  # given in the land's own frame: moved with it
+            dx, dz = float(shift[0]), float(shift[2])
+            x0, z0, x1, z1 = spec["box"]
+            spec = {**spec, "box": [x0 + dx, z0 + dz, x1 + dx, z1 + dz]}
+            if spec.get("tunnel"):
+                spec["tunnel"] = {**spec["tunnel"], "path": [[x + dx, z + dz] for x, z in spec["tunnel"]["path"]]}
         mesh, solid = tunnel.build(spec)
         o = {"rot": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0), "pos": (0.0, 0.0, 0.0)}
-        lay_geometry(mesh, o, textures_by_short(base_dat), laid)
+        full = textures_by_short(base_dat)
+        lay_geometry(mesh, o, full, laid)
+        if settings.get("_parts"):
+            # a region's rock is in its own zone's textures, which the main zone's DAT doesn't have:
+            # they go in with it (as a region's borrowed models' do)
+            want = {full[t] for t in mesh.arrays() if t in full}
+            for sec in fz.split_sections(bytes(base_dat)):
+                if sec.kind == fz.T_TEXTURE and sec.raw[0x11:0x21] in want:
+                    raw = sec.raw
+                    if settings.get("max_texture"):
+                        from zonekit import textures as X
+                        raw = X.cap(raw, settings["max_texture"])
+                    piece_tex[sec.raw[0x11:0x21]] = raw
+        if not spec.get("solid", True):
+            continue                                     # a backdrop: seen, not walked into (fence it)
+        if light and light.get("reach", 10.0) and not spec.get("tunnel"):
+            # lighter collision: a rock wall needs only what's within reach of the floor at its foot
+            # (FFXI y is down: up is -y)
+            reach_top = spec["bottom"] + 8.0 + light.get("reach", 10.0) + 6.0
+            solid = solid[(-solid[..., 1]).min(1) <= reach_top]
         col.append(ours(solid, o["scale"]))
     tris = np.concatenate(col)
     n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
@@ -521,7 +551,12 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
                                  water_fence(beaches, kit, shift, settings.get("fence_gaps", []))])
     if settings.get("fences"):                          # by hand: a polyline, or {"line", "low", "high"}
         from .scene import _fence
-        fences = np.concatenate([fences] + [_fence(f["line"], f.get("low", -40.0), f.get("high", 120.0))
+
+        def line(f):                                     # "frame": "land": the land's own frame, moved with it
+            if isinstance(f, dict) and f.get("frame") == "land":
+                return [[x + float(shift[0]), z + float(shift[2])] for x, z in f["line"]]
+            return f["line"] if isinstance(f, dict) else f
+        fences = np.concatenate([fences] + [_fence(line(f), f.get("low", -40.0), f.get("high", 120.0))
                                             if isinstance(f, dict) else _fence(f) for f in settings["fences"]])
     tris = np.concatenate([tris, fences])
     up = np.concatenate([n[:, 2], np.zeros(len(fences))])
@@ -545,8 +580,8 @@ def generate(base_dat, settings, name_of, report=None, kit=None):
         return {"cells": len(placed), "props": len(props), "attempts": attempt + 1,
                 "bridges": spans["made"], "buildings": houses["made"],
                 "town": (houses["box"] or houses.get("town")) and {"sites": houses["sites"],
-                                           "spots": [(x + shift[0], -h, z + shift[2], yaw) for x, z, yaw, h in houses["spots"]],
-                                           "fire": houses.get("fire") and (houses["fire"][0] + shift[0], -houses["fire"][2],
+                                           "spots": [(x + shift[0], -h + shift[1], z + shift[2], yaw) for x, z, yaw, h in houses["spots"]],
+                                           "fire": houses.get("fire") and (houses["fire"][0] + shift[0], -houses["fire"][2] + shift[1],
                                                                            houses["fire"][1] + shift[2]),
                                            "camp": houses.get("camp")},
                 "roads": sorted({c for cells in nets.values() for c in cells}
