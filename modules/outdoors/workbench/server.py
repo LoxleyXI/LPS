@@ -318,19 +318,22 @@ def _land(entry, k):
     home = cfg["from"]
     b0 = fr["basins"][0]
     shift = [round(-b0[0]) * T.TILE, 0.0, round(-b0[1]) * T.TILE]
+    lift = 0.0
     if k:
         off = block.get("offset", [0, 0])
         shift[0] += round(off[0] / T.TILE) * T.TILE
         shift[2] += round(off[1] / T.TILE) * T.TILE
+        lift = float(off[2]) if len(off) > 2 else 0.0   # a land above or below another: its own level
     camp = ((block.get("buildings") or {}).get("town") or {}).get("fixed")
     tile_names = {t[2] for t in fr["tiles"]}
     from outdoors.zone import kit_levels
-    return {"name": name, "frozen": True, "home": home, "size": fr["size"], "shift": shift,
+    return {"name": name, "frozen": True, "home": home, "size": fr["size"], "shift": shift, "lift": lift,
             "ground": fr["ground"], "levels": sorted(set(float(v) for v in kit_levels(cfg))),
             "compound": bool(cfg.get("compound")), "tiles": fr["tiles"], "props": fr["props"], "roads": fr["nets"],
             "sea": float(cfg["coast"]["sea_level"]) if (cfg.get("coast") or {}).get("sea_level") is not None else None,
             "props_avail": sorted(n for n in zone_meshes(home) if n not in tile_names),
-            "camp": camp, "templates": _templates(block, home) if camp else [], "roles": _roles(spec, block, k)}
+            "camp": camp, "templates": _templates(block, home) if camp else [], "roles": _roles(spec, block, k),
+            "rocks": sum(1 for r in block.get("rocks", []) if r.get("frame") == "land")}
 
 
 def zone_props(zid):
@@ -378,6 +381,28 @@ def _zone_names():
         except (KeyError, ValueError, OSError):
             continue
     return out
+
+
+def rocks_json(q):
+    """A land's own rock (tunnel.py) for the editor, as drawable parts in the land's frame (y up):
+    ?zone=NAME&land=0. Only rock given in the land's frame ("frame": "land")."""
+    from outdoors import tunnel, kit as K
+    entry = json.loads(_zone_path(q["zone"]).read_text())["zones"][0]
+    block = _lands(entry["outdoor"])[int(q.get("land", 0))]
+    home = K.config(block["kit"])["from"]
+    key = ("rocks", q["zone"], q.get("land", "0"), json.dumps(block.get("rocks", []), sort_keys=True))
+    if key not in _cache:
+        parts = []
+        for spec in block.get("rocks", []):
+            if spec.get("frame") != "land":
+                continue
+            mesh, _ = tunnel.build(spec)
+            for tex, (pos, nrm, uv, col, tri) in mesh.arrays().items():
+                parts.append({"texture": tex, "zone": home, "pos": pos.ravel().round(3).tolist(),
+                              "nrm": nrm.ravel().round(3).tolist(), "uv": uv.ravel().round(5).tolist(),
+                              "col": col.round(3).tolist(), "idx": tri.ravel().tolist()})
+        _cache[key] = {"parts": parts}
+    return _cache[key]
 
 
 def zone_json(q):
@@ -569,6 +594,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["api", "game"]:
                 zid = int(q["zone"])
                 return self.send({"zone": zid, "name": _zone_names().get(zid), "objects": game_zone(zid)})
+            if parts == ["api", "rocks"]:
+                return self.send(rocks_json(q))
             if parts == ["api", "props"]:
                 return self.send({"zone": int(q["zone"]), "names": zone_props(int(q["zone"]))})
             if parts == ["api", "version"]:
