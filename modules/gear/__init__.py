@@ -260,6 +260,28 @@ def fit(P, N, local, length='match', flip_width=False):
     return Q, M, scale
 
 
+def extend_butt(Q, local, reach, start=0.2):
+    """Our fitted mesh with the stretch below the hand lengthened so its end sits `reach` from the
+    hand: everything further than `start` below the hand is stretched along the long axis, the
+    grip and head untouched. For a two-handed weapon whose pommel would sit in the other hand
+    (Procyon's brass pommel, Dec 10: retail great axes end 0.61 to 0.70 below the hand in a slim
+    butt). Returns the mesh."""
+    c = local - local.mean(0)
+    _, _, vt = np.linalg.svd(c, full_matrices=False)
+    along = vt[0]
+    proj = local @ along
+    if proj.max() < -proj.min():
+        along = -along
+    t = Q @ along
+    low = -t.min()
+    if low <= start or reach <= low:
+        return Q
+    k = (reach - start) / (low - start)
+    below = t < -start
+    shift = np.where(below, (t + start) * (k - 1), 0.0)
+    return Q + shift[:, None] * along
+
+
 def match_grip(Q, local, width, inner=0.045, outer=0.07):
     """Our fitted mesh with the stretch the hand holds thinned to `width` across (its two
     cross-section sizes averaged): within `inner` of the hand along the long axis, easing back to
@@ -370,13 +392,15 @@ def mesh_section(joint, P, N, UV, T, tex, props=PROPS, double_sided=True):
 
 
 def weapon_dat(retail, P, N, UV, T, image, tex, size=256, gain=0.5, length='match', flip_width=False,
-               double_sided=True, min_island=0, grip=0):
+               double_sided=True, min_island=0, grip=0, butt=0):
     """A retail weapon DAT with its texture and mesh replaced by ours. Returns (dat, scale)."""
     T, _ = drop_islands(P, T, min_island)
     joint, local, mesh_name = hand_frame(retail)
     Q, M, scale = fit(P, N, local, length, flip_width)
     if grip:
         Q, _ = match_grip(Q, local, float(grip))
+    if butt:
+        Q = extend_butt(Q, local, float(butt))
     body = mesh_section(joint, Q, M, UV, T, tex, double_sided=double_sided)
     name = mesh_name.decode('ascii', 'replace') if isinstance(mesh_name, bytes) else mesh_name
     mesh = _section(name, 0x2A, body)

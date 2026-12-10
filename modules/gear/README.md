@@ -55,6 +55,7 @@ Our mesh is written single-jointed on the retail joint, in triangle lists of at 
 | `min_island` | optional, default 0: drops pieces of fewer triangles than this that share no edge with the rest of the model (slivers a builder leaves at thin tips, loose bits in game) |
 | `fill_holes` | optional, default 0: closes holes in the mesh up to this many edges round, each with a fan of triangles from its centre (small openings a builder leaves where a thin part's front and back don't meet) |
 | `grip` | optional: thins the stretch the hand holds (4.5 cm either side of it, easing out by 7) to this thickness across, in model units (retail grips run about 0.035 to 0.055). Builders make grips thicker, and the fingers close through them. A thinner grip is left alone |
+| `butt` | optional: lengthens the shaft below the grip (from 0.2 below the hand) so the end sits this far below the hand. For a two-handed weapon whose pommel would sit in the other hand; retail great axes end 0.61 to 0.70 below the hand |
 | `double_sided` | optional, default true: each triangle both ways round, so no face is culled. Doubles the triangle count; turn it off only for a model with a closed, outward-facing surface |
 | `base` | per hand (`main`, `sub`), the retail weapon model to copy from: one of the same kind, so it swings and trails right |
 

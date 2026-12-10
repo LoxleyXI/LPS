@@ -21,6 +21,8 @@ The weapon file (paths relative to it):
       "fill_holes": 16,                   optional: close holes up to this many edges round with a fan
                                           from their centre; 0 leaves them
       "grip": 0.045,                      optional: thin the stretch the hand holds to this thickness
+      "butt": 0.8,                        optional: lengthen the shaft below the grip so it ends this far
+                                          below the hand (a pommel clear of a two-handed grip)
       "base": {"main": 379, "sub": 379}   the retail weapon model to copy from, per hand
     }
 
@@ -78,7 +80,8 @@ def build(config_path, out_dir):
                                          flip_width=bool(cfg.get('flip_width', False)),
                                          double_sided=bool(cfg.get('double_sided', True)),
                                          min_island=0,
-                                         grip=float(cfg.get('grip', 0)))
+                                         grip=float(cfg.get('grip', 0)),
+                                         butt=float(cfg.get('butt', 0)))
             name = f'{race}_{hand}.DAT'
             (out_dir / name).write_bytes(dat)
             files.append({'file': name, 'race': race, 'hand': hand, 'from_model': int(model),
