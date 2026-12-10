@@ -234,6 +234,33 @@ def fit(P, N, local, length='match', flip_width=False):
     return Q, M, scale
 
 
+def match_grip(Q, local, width, inner=0.045, outer=0.07):
+    """Our fitted mesh with the stretch the hand holds thinned to `width` across (its two
+    cross-section sizes averaged): within `inner` of the hand along the long axis, easing back to
+    full size by `outer`, so a guard or head beyond it keeps its shape. Builders make grips
+    thicker than retail's (retail runs about 0.035 to 0.055), and the fingers close through
+    them. A grip already thinner is left alone. Returns (mesh, factor)."""
+    c = local - local.mean(0)
+    _, _, vt = np.linalg.svd(c, full_matrices=False)
+    along = vt[0]
+    t = Q @ along
+    reach, near = 0.03, None
+    while reach < 0.3:                        # widely spaced grip rings may miss a narrow window
+        near = np.abs(t) < reach
+        if near.sum() >= 6:
+            break
+        reach *= 1.5
+    perp = Q[near] - np.outer(t[near], along)
+    size = np.mean([np.ptp(perp @ vt[1]), np.ptp(perp @ vt[2])])
+    if size <= width:
+        return Q, 1.0
+    f = width / size
+    centre = perp.mean(0)
+    w = np.clip((outer - np.abs(t)) / (outer - inner), 0, 1)[:, None]   # 1 at the hand, 0 by outer
+    off = Q - np.outer(t, along) - centre
+    return Q - off * (1 - f) * w, f
+
+
 # ── Sections ────────────────────────────────────────────────────────────
 
 def _section(name, kind, body):
@@ -317,11 +344,13 @@ def mesh_section(joint, P, N, UV, T, tex, props=PROPS, double_sided=True):
 
 
 def weapon_dat(retail, P, N, UV, T, image, tex, size=256, gain=0.5, length='match', flip_width=False,
-               double_sided=True, min_island=0):
+               double_sided=True, min_island=0, grip=0):
     """A retail weapon DAT with its texture and mesh replaced by ours. Returns (dat, scale)."""
     T, _ = drop_islands(P, T, min_island)
     joint, local, mesh_name = hand_frame(retail)
     Q, M, scale = fit(P, N, local, length, flip_width)
+    if grip:
+        Q, _ = match_grip(Q, local, float(grip))
     body = mesh_section(joint, Q, M, UV, T, tex, double_sided=double_sided)
     name = mesh_name.decode('ascii', 'replace') if isinstance(mesh_name, bytes) else mesh_name
     mesh = _section(name, 0x2A, body)
