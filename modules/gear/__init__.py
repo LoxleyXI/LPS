@@ -211,7 +211,8 @@ def _side(P, local, along, across, proj):
     (ten slices, ours stretched to the retail length), which follows a blade's curve or where an
     axe's head sits. A model whose average position is near its centre line (a dagger) would
     flip on that alone whenever its vertices change (Dec 10). Falls back to the averages when
-    too few slices hold both."""
+    too few slices hold both, or when the retail weapon is straight (under 1 cm of bend), where its
+    bend is noise and the decision would change with every rebuild of our mesh (Capella, Dec 10)."""
     lo, hi = proj.min(), proj.max()
     t_ours = lo + (P[:, 1] - P[:, 1].min()) / max(np.ptp(P[:, 1]), 1e-9) * (hi - lo)
     bins = np.linspace(lo, hi, 11)
@@ -225,9 +226,11 @@ def _side(P, local, along, across, proj):
             ours.append(side_o[o].mean())
     if len(theirs) >= 4:
         theirs, ours = np.array(theirs) - np.mean(theirs), np.array(ours) - np.mean(ours)
-        score = float(theirs @ ours)
-        if abs(score) > 1e-9:
-            return 1 if score > 0 else -1
+        # a straight retail weapon (a plain rod) bends by noise only: no signal to follow
+        if np.ptp(theirs) >= 0.01:
+            score = float(theirs @ ours)
+            if abs(score) > 1e-9:
+                return 1 if score > 0 else -1
     return 1 if np.sign(side_r.mean()) == np.sign(side_o.mean() or 1.0) else -1
 
 
@@ -240,7 +243,7 @@ def fit(P, N, local, length='match', flip_width=False):
     along, thin = vt[0], vt[2]
     proj = local @ along
     if proj.max() < -proj.min():
-        along = -along
+        along, proj = -along, -proj
     across = np.cross(along, thin)          # our X = Y x Z, so the frame stays right-handed
     # The fit's sideways direction has no sign of its own: take the one that bends our model the
     # way the retail weapon bends (a curved blade's belly, an axe's head), so both hands and every
