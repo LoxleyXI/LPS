@@ -18,14 +18,14 @@ A weapon DAT has no skeleton of its own. Its mesh hangs from one joint of the we
 - drops its texture and writes ours (DXT1, or DXT3 when the picture has holes),
 - replaces its mesh with ours, fitted into the frame the retail mesh sits in: our +Y along its long axis toward its point, our flat side along its thinnest axis, our bulk on the side its bulk is (a curved blade's belly, an axe's head), and sized to its length.
 
-Our mesh is written single-jointed on the retail joint, in triangle lists of at most 128 triangles, reversed to the client's clockwise front faces, with the retail weapon's render properties.
+Our mesh is written single-jointed on the retail joint, in triangle lists of at most 128 triangles, reversed to the client's clockwise front faces, with the retail weapon's render properties. Each triangle is written both ways round by default (`double_sided`): the client culls back faces, and a model made of front and back shells has thin seams that show as holes from the side otherwise.
 
 ## The model
 
 - One mesh, one base colour texture (embedded in the GLB, or named in the weapon file).
 - Y up, the point or head toward +Y, the hand at the origin, the flat side facing ±Z.
 - Counter-clockwise front faces (glTF's own convention).
-- Keep it near retail sizes: about 500 to 1,300 triangles and a 256 texture.
+- Keep it near retail sizes: about 500 to 1,300 triangles (before double-siding) and a 256 texture.
 
 ## Weapon file
 
@@ -52,6 +52,7 @@ Our mesh is written single-jointed on the retail joint, in triangle lists of at 
 | `gain` | optional: stored brightness. The client draws entity textures at twice what is stored, so 0.5 for a picture painted as it should look |
 | `length` | optional: `"match"` (default) sizes the model to the retail weapon's length; a number is a plain scale |
 | `flip_width` | optional: turns the model half a turn about its long axis (which side a blade's edge faces) |
+| `double_sided` | optional, default true: each triangle both ways round, so no face is culled. Doubles the triangle count; turn it off only for a model with a closed, outward-facing surface |
 | `base` | per hand (`main`, `sub`), the retail weapon model to copy from: one of the same kind, so it swings and trails right |
 
 A two-handed weapon names only `main`. A weapon that can be held in the off hand needs `sub` too.

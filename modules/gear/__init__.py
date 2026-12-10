@@ -183,10 +183,14 @@ def texture_section(name, image, size=256, gain=0.5):
     return _section(sid, 0x20, bytes(head) + blocks)
 
 
-def mesh_section(joint, P, N, UV, T, tex, props=PROPS):
-    """A 0x2A section: every vertex on `joint`, triangles reversed to the client's clockwise front."""
+def mesh_section(joint, P, N, UV, T, tex, props=PROPS, double_sided=True):
+    """A 0x2A section: every vertex on `joint`, triangles reversed to the client's clockwise front.
+    double_sided writes each triangle a second time the other way round, so the client never
+    culls it: models built as front and back shells leave thin seams that show as holes from
+    the side otherwise."""
     ins = bytearray()
-    T = T[:, ::-1]
+    cw = T[:, ::-1]
+    T = np.stack([cw, T], 1).reshape(-1, 3) if double_sided else cw
     for k in range(0, len(T), MAX_TRIS):
         part = T[k:k + MAX_TRIS]
         ins += struct.pack('<H', 0x8010) + props
@@ -229,11 +233,12 @@ def mesh_section(joint, P, N, UV, T, tex, props=PROPS):
     return body
 
 
-def weapon_dat(retail, P, N, UV, T, image, tex, size=256, gain=0.5, length='match', flip_width=False):
+def weapon_dat(retail, P, N, UV, T, image, tex, size=256, gain=0.5, length='match', flip_width=False,
+               double_sided=True):
     """A retail weapon DAT with its texture and mesh replaced by ours. Returns (dat, scale)."""
     joint, local, mesh_name = hand_frame(retail)
     Q, M, scale = fit(P, N, local, length, flip_width)
-    body = mesh_section(joint, Q, M, UV, T, tex)
+    body = mesh_section(joint, Q, M, UV, T, tex, double_sided=double_sided)
     name = mesh_name.decode('ascii', 'replace') if isinstance(mesh_name, bytes) else mesh_name
     mesh = _section(name, 0x2A, body)
     texture = texture_section(tex, image, size, gain)

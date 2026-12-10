@@ -14,6 +14,8 @@ The weapon file (paths relative to it):
       "gain": 0.5,                        optional: stored brightness (the client doubles it)
       "length": "match",                  optional: "match" the retail weapon's length, or a scale
       "flip_width": false,                optional: mirror across the blade (which side the edge faces)
+      "double_sided": true,               optional: each triangle both ways round (default), so seams
+                                          between a model's front and back shells don't show as holes
       "base": {"main": 379, "sub": 379}   the retail weapon model to copy from, per hand
     }
 
@@ -62,12 +64,14 @@ def build(config_path, out_dir):
                                          size=int(cfg.get('texture_size', 256)),
                                          gain=float(cfg.get('gain', 0.5)),
                                          length=cfg.get('length', 'match'),
-                                         flip_width=bool(cfg.get('flip_width', False)))
+                                         flip_width=bool(cfg.get('flip_width', False)),
+                                         double_sided=bool(cfg.get('double_sided', True)))
             name = f'{race}_{hand}.DAT'
             (out_dir / name).write_bytes(dat)
             files.append({'file': name, 'race': race, 'hand': hand, 'from_model': int(model),
                           'scale': round(scale, 4), 'bytes': len(dat)})
-            print(f'{name}: {len(T)} triangles, scale {scale:.3f}, {len(dat)} bytes')
+            tris = len(T) * (2 if cfg.get('double_sided', True) else 1)
+            print(f'{name}: {tris} triangles, scale {scale:.3f}, {len(dat)} bytes')
     manifest = {'name': cfg['name'], 'triangles': int(len(T)), 'vertices': int(len(P)), 'files': files}
     (out_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     return manifest
