@@ -87,6 +87,36 @@ def read_glb(path):
     return P, N, UV, T, image
 
 
+def drop_islands(P, T, min_tris):
+    """T without the pieces of fewer than min_tris triangles that share no edge with the rest:
+    slivers a mesh builder leaves at thin tips, which show in game as loose bits. Vertices are
+    joined by position first, so texture seams don't split a piece."""
+    if not min_tris:
+        return T, 0
+    _, weld = np.unique(np.round(P, 5), axis=0, return_inverse=True)
+    W = weld.ravel()[T]
+    parent = list(range(len(T)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first = {}
+    for t, (a, b, c) in enumerate(W):
+        for e in ((a, b), (b, c), (c, a)):
+            e = (min(e), max(e))
+            if e in first:
+                parent[find(t)] = find(first[e])
+            else:
+                first[e] = t
+    roots = np.array([find(t) for t in range(len(T))])
+    _, inv, counts = np.unique(roots, return_inverse=True, return_counts=True)
+    keep = counts[inv] >= min_tris
+    return T[keep], int((~keep).sum())
+
+
 # ── The retail weapon we copy from ──────────────────────────────────────
 
 def _mesh_header(data, ds):
@@ -234,8 +264,9 @@ def mesh_section(joint, P, N, UV, T, tex, props=PROPS, double_sided=True):
 
 
 def weapon_dat(retail, P, N, UV, T, image, tex, size=256, gain=0.5, length='match', flip_width=False,
-               double_sided=True):
+               double_sided=True, min_island=0):
     """A retail weapon DAT with its texture and mesh replaced by ours. Returns (dat, scale)."""
+    T, _ = drop_islands(P, T, min_island)
     joint, local, mesh_name = hand_frame(retail)
     Q, M, scale = fit(P, N, local, length, flip_width)
     body = mesh_section(joint, Q, M, UV, T, tex, double_sided=double_sided)

@@ -16,6 +16,8 @@ The weapon file (paths relative to it):
       "flip_width": false,                optional: mirror across the blade (which side the edge faces)
       "double_sided": true,               optional: each triangle both ways round (default), so seams
                                           between a model's front and back shells don't show as holes
+      "min_island": 8,                    optional: drop pieces of fewer triangles that share no edge
+                                          with the rest (slivers at thin tips); 0 keeps everything
       "base": {"main": 379, "sub": 379}   the retail weapon model to copy from, per hand
     }
 
@@ -46,6 +48,9 @@ def build(config_path, out_dir):
     cfg = json.loads(config_path.read_text())
     root = config_path.parent
     P, N, UV, T, image = gear.read_glb(root / cfg['mesh'])
+    T, dropped = gear.drop_islands(P, T, int(cfg.get('min_island', 0)))
+    if dropped:
+        print(f'{dropped} triangles dropped in loose pieces under {cfg["min_island"]} triangles')
     if cfg.get('texture'):
         from PIL import Image
         image = Image.open(root / cfg['texture'])
@@ -65,7 +70,8 @@ def build(config_path, out_dir):
                                          gain=float(cfg.get('gain', 0.5)),
                                          length=cfg.get('length', 'match'),
                                          flip_width=bool(cfg.get('flip_width', False)),
-                                         double_sided=bool(cfg.get('double_sided', True)))
+                                         double_sided=bool(cfg.get('double_sided', True)),
+                                         min_island=0)
             name = f'{race}_{hand}.DAT'
             (out_dir / name).write_bytes(dat)
             files.append({'file': name, 'race': race, 'hand': hand, 'from_model': int(model),

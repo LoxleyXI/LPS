@@ -52,6 +52,7 @@ Our mesh is written single-jointed on the retail joint, in triangle lists of at 
 | `gain` | optional: stored brightness. The client draws entity textures at twice what is stored, so 0.5 for a picture painted as it should look |
 | `length` | optional: `"match"` (default) sizes the model to the retail weapon's length; a number is a plain scale |
 | `flip_width` | optional: turns the model half a turn about its long axis (which side a blade's edge faces) |
+| `min_island` | optional, default 0: drops pieces of fewer triangles than this that share no edge with the rest of the model (slivers a builder leaves at thin tips, loose bits in game) |
 | `double_sided` | optional, default true: each triangle both ways round, so no face is culled. Doubles the triangle count; turn it off only for a model with a closed, outward-facing surface |
 | `base` | per hand (`main`, `sub`), the retail weapon model to copy from: one of the same kind, so it swings and trails right |
 
