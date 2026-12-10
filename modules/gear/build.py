@@ -18,6 +18,8 @@ The weapon file (paths relative to it):
                                           between a model's front and back shells don't show as holes
       "min_island": 8,                    optional: drop pieces of fewer triangles that share no edge
                                           with the rest (slivers at thin tips); 0 keeps everything
+      "fill_holes": 16,                   optional: close holes up to this many edges round with a fan
+                                          from their centre; 0 leaves them
       "base": {"main": 379, "sub": 379}   the retail weapon model to copy from, per hand
     }
 
@@ -51,6 +53,9 @@ def build(config_path, out_dir):
     T, dropped = gear.drop_islands(P, T, int(cfg.get('min_island', 0)))
     if dropped:
         print(f'{dropped} triangles dropped in loose pieces under {cfg["min_island"]} triangles')
+    P, N, UV, T, filled = gear.fill_holes(P, N, UV, T, int(cfg.get('fill_holes', 0)))
+    if filled:
+        print(f'{filled} holes filled (up to {cfg["fill_holes"]} edges round)')
     if cfg.get('texture'):
         from PIL import Image
         image = Image.open(root / cfg['texture'])

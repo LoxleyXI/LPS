@@ -117,6 +117,59 @@ def drop_islands(P, T, min_tris):
     return T[keep], int((~keep).sum())
 
 
+def fill_holes(P, N, UV, T, max_edges):
+    """Close the holes in a mesh whose rim is at most max_edges edges round: each hole gets a new
+    vertex at its rim's centre and a fan of triangles to it. Holes are found from the edges only
+    one triangle uses, with vertices joined by position so texture seams don't count as rims.
+    Returns (P, N, UV, T, holes filled)."""
+    if not max_edges:
+        return P, N, UV, T, 0
+    _, weld = np.unique(np.round(P, 5), axis=0, return_inverse=True)
+    weld = weld.ravel()
+    first = {}
+    for i, w in enumerate(weld):
+        first.setdefault(int(w), i)
+    W = weld[T]
+    uses = {}
+    for a, b, c in W:
+        for e in ((a, b), (b, c), (c, a)):
+            e = (int(min(e)), int(max(e)))
+            uses[e] = uses.get(e, 0) + 1
+    rim = [e for e, n in uses.items() if n == 1]
+    near = {}
+    for a, b in rim:
+        near.setdefault(a, []).append(b)
+        near.setdefault(b, []).append(a)
+    seen, holes = set(), []
+    for start in near:
+        if start in seen:
+            continue
+        group, stack = set(), [start]
+        while stack:
+            v = stack.pop()
+            if v not in group:
+                group.add(v)
+                stack += near[v]
+        seen |= group
+        holes.append([e for e in rim if e[0] in group])
+    P, N, UV, T = list(P), list(N), list(UV), [tuple(t) for t in T]
+    filled = 0
+    for edges in holes:
+        if len(edges) > max_edges:
+            continue
+        ring = sorted({v for e in edges for v in e})
+        idx = [first[v] for v in ring]
+        centre = len(P)
+        P.append(np.mean([P[i] for i in idx], 0))
+        n = np.mean([N[i] for i in idx], 0)
+        N.append(n / max(np.linalg.norm(n), 1e-9))
+        UV.append(np.mean([UV[i] for i in idx], 0))
+        for a, b in edges:
+            T.append((first[a], first[b], centre))
+        filled += 1
+    return np.array(P), np.array(N), np.array(UV), np.array(T, dtype=np.int64), filled
+
+
 # ── The retail weapon we copy from ──────────────────────────────────────
 
 def _mesh_header(data, ds):
