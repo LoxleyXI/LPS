@@ -1,0 +1,251 @@
+"""Our own weapon models as gear DATs: a GLB of ours in, one DAT per race and hand out.
+
+A weapon DAT holds no skeleton of its own. Its mesh hangs from one joint of the wearer's skeleton
+(a joint array of one entry: the right hand's for the main hand, the left's for the sub), and every
+vertex is stored in that joint's local frame. So a new weapon needs only a retail weapon of the
+same kind to copy from: its other sections (the swing trail and hit effect entries) are kept, its
+texture and mesh are replaced by ours, and our mesh is fitted into the frame the retail mesh sits
+in (its long axis, the side the point is on, its flat side, its length).
+
+The GLB: one mesh, Y up, the head or point toward +Y, the hand at the origin, the flat side facing
+±Z, one base colour texture. Counter-clockwise front faces (glTF's convention); the DAT wants
+clockwise, so triangles are written reversed.
+
+Mesh section (0x2A): a 64-byte header (flags1 = 1, the joint array flag set, offsets halved), then
+the instructions (render properties 0x8010, texture 0x8000, triangle lists 0x0054 of at most 128
+triangles each, 0xFFFF), the joint array, the vertex counts (all single-jointed), the joint refs
+(two u16 per vertex) and the vertex data (position and normal, six floats). The trailing u32 at
+0x2E repeats the end offset; the client reads it.
+
+Texture section (0x20): 0xA1, the 16-character name the mesh asks for, the DXT header and the
+blocks. The client draws entity textures at twice their stored brightness, so colours are stored
+at `gain` (0.5 for a texture painted as it should look).
+"""
+import json
+import struct
+import sys
+from pathlib import Path
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # modules
+
+import numpy as np
+from PIL import Image
+
+from xidat.textures import parse_sections
+from zonekit import textures as tx
+
+RACES = ['HumeMale', 'HumeFemale', 'ElvaanMale', 'ElvaanFemale',
+         'TaruMale', 'TaruFemale', 'Mithra', 'Galka']
+MAX_TRIS = 128          # triangles per draw call; more overflows the client's buffer
+PROPS = bytes.fromhex('8080800000008045 0000803f00000000 0000803f00000000 0000000000000000 '
+                      '8045000000 00c842 0000803f'.replace(' ', ''))   # a retail weapon's first 0x8010 block
+
+
+# ── GLB ─────────────────────────────────────────────────────────────────
+
+def read_glb(path):
+    """(positions, normals, uvs, triangles, image) of a GLB's first mesh, in its node's frame."""
+    b = Path(path).read_bytes()
+    if b[:4] != b'glTF':
+        raise ValueError(f'{path}: not a GLB')
+    off, js, binary = 12, None, b''
+    while off < len(b):
+        n, kind = struct.unpack_from('<I4s', b, off)
+        chunk = b[off + 8:off + 8 + n]
+        if kind == b'JSON':
+            js = json.loads(chunk)
+        else:
+            binary = chunk
+        off += 8 + n
+
+    def acc(i):
+        a = js['accessors'][i]
+        v = js['bufferViews'][a['bufferView']]
+        width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        dtype = {5126: np.float32, 5125: np.uint32, 5123: np.uint16, 5121: np.uint8}[a['componentType']]
+        start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return np.frombuffer(binary, dtype=dtype, count=a['count'] * width, offset=start).reshape(-1, width)
+
+    node = next((n for n in js['nodes'] if 'mesh' in n), None)
+    if node is None:
+        raise ValueError(f'{path}: no mesh')
+    prim = js['meshes'][node['mesh']]['primitives'][0]
+    at = prim['attributes']
+    P = acc(at['POSITION']).astype(np.float64)
+    N = acc(at['NORMAL']).astype(np.float64) if 'NORMAL' in at else np.zeros_like(P)
+    UV = acc(at['TEXCOORD_0']).astype(np.float64) if 'TEXCOORD_0' in at else np.zeros((len(P), 2))
+    T = acc(prim['indices']).astype(np.int64).reshape(-1, 3)
+    image = None
+    mat = js.get('materials', [{}])[prim.get('material', 0)] if 'material' in prim else {}
+    tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+    if tex is not None:
+        img = js['images'][js['textures'][tex['index']]['source']]
+        v = js['bufferViews'][img['bufferView']]
+        import io
+        image = Image.open(io.BytesIO(binary[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]))
+    return P, N, UV, T, image
+
+
+# ── The retail weapon we copy from ──────────────────────────────────────
+
+def _mesh_header(data, ds):
+    h = data[ds:ds + 64]
+    u32 = lambda o: struct.unpack_from('<I', h, o)[0] * 2
+    u16 = lambda o: struct.unpack_from('<H', h, o)[0]
+    return {'flags3': h[2], 'instr': u32(6), 'ja': u32(12), 'nj': u16(16), 'vc': u32(18),
+            'vjm': u32(24), 'vd': u32(30)}
+
+
+def hand_frame(data):
+    """(joint, local vertex positions, mesh section name) of a retail weapon DAT's mesh: the joint
+    it hangs from and where its vertices sit in that joint's frame."""
+    for s in parse_sections(data):
+        if s.type_code != 0x2A:
+            continue
+        ds = s.data_start
+        h = _mesh_header(data, ds)
+        array = [struct.unpack_from('<H', data, ds + h['ja'] + 2 * i)[0] for i in range(h['nj'])]
+        single, double = struct.unpack_from('<HH', data, ds + h['vc'])
+        normals = not h['flags3'] & 0x01
+        p, pts, joints = ds + h['vd'], [], []
+        for i in range(single):
+            ref = struct.unpack_from('<H', data, ds + h['vjm'] + 4 * i)[0] & 0x7F
+            joints.append(array[ref] if h['flags3'] & 0x80 and ref < len(array) else ref)
+            pts.append(struct.unpack_from('<3f', data, p))
+            p += 24 if normals else 12
+        if not pts:
+            raise ValueError('the retail weapon has no single-jointed vertices to fit to')
+        joint = max(set(joints), key=joints.count)
+        local = np.array([q for q, j in zip(pts, joints) if j == joint])
+        return joint, local, s.name
+    raise ValueError('no mesh section in the retail weapon')
+
+
+def fit(P, N, local, length='match', flip_width=False):
+    """Our positions and normals turned into the retail mesh's frame: our +Y along its long axis
+    toward its point, our ±Z along its thinnest axis, the hand staying at the origin. length:
+    'match' sizes ours to the retail weapon's length, a number is a plain scale."""
+    c = local - local.mean(0)
+    _, _, vt = np.linalg.svd(c, full_matrices=False)
+    along, thin = vt[0], vt[2]
+    proj = local @ along
+    if proj.max() < -proj.min():
+        along = -along
+    across = np.cross(along, thin)          # our X = Y x Z, so the frame stays right-handed
+    # The fit's sideways direction has no sign of its own: take the one that puts our bulk on
+    # the side the retail weapon's is (a curved blade's belly, an axe's head), so both hands and
+    # every race come out the same. Turning half a turn about the long axis keeps it right-handed.
+    if np.sign((local @ across).mean()) != np.sign(P[:, 0].mean() or 1.0):
+        across, thin = -across, -thin
+    if flip_width:
+        across, thin = -across, -thin
+    R = np.stack([across, along, thin], 1)  # columns: where our X, Y, Z go
+    if length == 'match':
+        scale = (proj.max() - proj.min()) / max(P[:, 1].max() - P[:, 1].min(), 1e-9)
+    else:
+        scale = float(length)
+    Q = (R @ (P * scale).T).T
+    M = (R @ N.T).T
+    M /= np.maximum(np.linalg.norm(M, axis=1, keepdims=True), 1e-9)
+    return Q, M, scale
+
+
+# ── Sections ────────────────────────────────────────────────────────────
+
+def _section(name, kind, body):
+    body = body + b'\0' * (-len(body) % 16)
+    meta = (kind & 0x7F) | (((16 + len(body)) // 16) << 7)
+    return name.encode('ascii')[:4].ljust(4, b' ') + struct.pack('<I', meta) + b'\0' * 8 + body
+
+
+def texture_name(name):
+    return name.encode('ascii')[:16].ljust(16, b' ')
+
+
+def texture_section(name, image, size=256, gain=0.5):
+    """A 0x20 section of `image` at size x size: DXT1 when opaque, DXT3 when it has holes."""
+    img = image.convert('RGBA').resize((size, size), Image.LANCZOS)
+    rgba = np.asarray(img).astype(np.float32)
+    kind = '3TXD' if (rgba[..., 3] < 250).any() else '1TXD'
+    rgba[..., :3] *= gain
+    blocks = tx.encode(np.clip(rgba, 0, 255), kind)
+    step = 8 if kind == '1TXD' else 16
+    head = bytearray(0x45)
+    head[0] = 0xA1
+    head[1:17] = texture_name(name)
+    struct.pack_into('<III', head, 0x11, 0x28, size, size)
+    struct.pack_into('<HH', head, 0x1D, 1, 8)
+    struct.pack_into('<I', head, 0x35, 0x20)
+    head[0x39:0x3D] = kind.encode('ascii')
+    struct.pack_into('<II', head, 0x3D, len(blocks), (size // 4) * step)
+    sid = ''.join(ch for ch in name.split()[-1] if ch.isalnum())[:4] or 'tex0'
+    return _section(sid, 0x20, bytes(head) + blocks)
+
+
+def mesh_section(joint, P, N, UV, T, tex, props=PROPS):
+    """A 0x2A section: every vertex on `joint`, triangles reversed to the client's clockwise front."""
+    ins = bytearray()
+    T = T[:, ::-1]
+    for k in range(0, len(T), MAX_TRIS):
+        part = T[k:k + MAX_TRIS]
+        ins += struct.pack('<H', 0x8010) + props
+        ins += struct.pack('<H', 0x8000) + texture_name(tex)
+        ins += struct.pack('<HH', 0x0054, len(part))
+        for a, b, c in part:
+            ins += struct.pack('<3H', a, b, c)
+            for v in (a, b, c):
+                ins += struct.pack('<2f', *UV[v])
+    ins += struct.pack('<H', 0xFFFF)
+    ins += b'\0' * (len(ins) % 2)
+
+    n = len(P)
+    if n > 0xFFFF:
+        raise ValueError(f'{n} vertices: more than one mesh section holds')
+    instr = 64
+    ja = instr + len(ins)
+    vc = ja + 2
+    vjm = vc + 4
+    vd = vjm + 4 * n
+    vdata = b''.join(struct.pack('<6f', *P[i], *N[i]) for i in range(n))
+    if len(vdata) // 2 > 0xFFFF:
+        raise ValueError('vertex data too big for one mesh section')
+    end = vd + len(vdata)
+    head = bytearray(64)
+    head[0] = 1                                   # flags1: every retail non-cloth mesh
+    head[2] = 0x80                                # flags3: use the joint array
+    struct.pack_into('<I', head, 6, instr // 2)
+    head[10] = min(255, len(T) // 32 + 1)         # hints the client ignores
+    head[11] = min(255, 3 * ((len(T) + MAX_TRIS - 1) // MAX_TRIS) + 1)
+    struct.pack_into('<IH', head, 12, ja // 2, 1)
+    struct.pack_into('<IH', head, 18, vc // 2, 2)
+    struct.pack_into('<IH', head, 24, vjm // 2, 2 * n)
+    struct.pack_into('<IHI', head, 30, vd // 2, len(vdata) // 2, end // 2)
+    struct.pack_into('<I', head, 0x2E, end // 2)
+    body = bytes(head) + bytes(ins) + struct.pack('<H', joint) + struct.pack('<HH', n, 0)
+    body += struct.pack('<HH', 0x4000, 0) * n     # joint ref 0 (the array's one joint), as retail writes it
+    body += vdata
+    assert len(bytes(head) + bytes(ins)) == ja
+    return body
+
+
+def weapon_dat(retail, P, N, UV, T, image, tex, size=256, gain=0.5, length='match', flip_width=False):
+    """A retail weapon DAT with its texture and mesh replaced by ours. Returns (dat, scale)."""
+    joint, local, mesh_name = hand_frame(retail)
+    Q, M, scale = fit(P, N, local, length, flip_width)
+    body = mesh_section(joint, Q, M, UV, T, tex)
+    name = mesh_name.decode('ascii', 'replace') if isinstance(mesh_name, bytes) else mesh_name
+    mesh = _section(name, 0x2A, body)
+    texture = texture_section(tex, image, size, gain)
+    out, placed = bytearray(), False
+    for s in parse_sections(retail):
+        raw = retail[s.start:s.start + s.size]
+        if s.type_code == 0x20:
+            continue                              # the retail texture: nothing uses it any more
+        if s.type_code == 0x2A:
+            if not placed:
+                out += texture + mesh
+                placed = True
+            continue
+        out += raw
+    return bytes(out), scale
