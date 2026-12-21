@@ -445,6 +445,27 @@ def appear(delay=2):
     return cmd(0x28, delay, 0, bytes(4))
 
 
+def raw(op, delay=0, dur=0, hexargs=''):
+    """A command with fixed arguments as retail routines write them (their meaning not known)."""
+    return cmd(op, delay, dur, bytes.fromhex(hexargs))
+
+
+def swing(name, clip, frames60, contact60):
+    """A melee swing routine, shaped like a retail dragon's: play the clip; lock the actor for its
+    length (0x59, 0x2F); the timing command 0x20; then the game's damage step `dada` exactly at the
+    contact frame. A command runs once the delays before it add up, so 0x20 waits out the time to
+    the hit and dada the rest of the clip. frames60, contact60: in 60ths of a second."""
+    contact60 = max(1, min(contact60, frames60 - 1))
+    return routine(name, [
+        play(clip, 0, frames60, 20, 25, 1),
+        link('aloc'),
+        raw(0x59, 0, max(0, frames60 - 6)),
+        raw(0x2F, 0, max(0, frames60 - 6)),
+        raw(0x20, contact60, contact60 + 4, '00000000'),
+        link('dada', frames60 - contact60),
+    ], total=frames60)
+
+
 def routine(name, timeline, total=None):
     """A 0x07 routine: an empty first part, then `timeline` (a list of commands) between a start
     and an end marker, then an empty last part. total defaults to the sum of the delays."""

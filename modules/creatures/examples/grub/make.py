@@ -58,6 +58,7 @@ def mesh():
         for b in range(around):
             i = ring * w + b
             T = np.vstack([T, [(c, i + 1, i) if ring == 0 else (c, i, i + 1)]])
+    T = T[:, ::-1]                                  # the rings were wound inward: face outward
     # normals from the faces (counter-clockwise front)
     N = np.zeros_like(P)
     for tri in T:
@@ -134,7 +135,49 @@ def clips():
                 rot[j] = np.array([qaxis((1, 0, 0), amp * np.sin(t[i] * 2 * np.pi + phase)) for i in range(n)])
             rot[0] = np.array([qaxis((0, 1, 0), amp * 0.3 * np.sin(t[i] * 2 * np.pi)) for i in range(n)])
             tr[0] = np.array([(0, 0.42 + bob * abs(np.sin(t[i] * 2 * np.pi)), 0) for i in range(n)])
-        out[name] = (secs, rot, tr)
+        out[name] = (secs, rot, tr, None)
+
+    def ease(t):
+        return t * t * (3 - 2 * t)
+
+    def clip(secs, keys, contact=None):
+        """keys: {joint: [(time 0..1, axis, degrees)]} rotations, plus 'lift': [(time, metres)] for
+        the body; sampled at 30 a second, eased between keys."""
+        n = int(secs * 30) + 1
+        t = np.linspace(0, 1, n)
+        rot, tr = {}, {}
+        for j, ks in keys.items():
+            if j == 'lift':
+                tr[0] = np.array([(0, 0.42 + np.interp(x, [k[0] for k in ks], [k[1] for k in ks]), 0) for x in t])
+                continue
+            vals = []
+            for x in t:
+                k = max(i for i in range(len(ks)) if ks[i][0] <= x) if x > ks[0][0] else 0
+                k2 = min(k + 1, len(ks) - 1)
+                a = 0 if k2 == k else ease((x - ks[k][0]) / (ks[k2][0] - ks[k][0]))
+                deg = ks[k][2] * (1 - a) + ks[k2][2] * a
+                vals.append(qaxis(ks[k][1], deg))
+            rot[j] = np.array(vals)
+        return secs, rot, tr, contact
+
+    X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    out['btl0'] = clip(1.2, {1: [(0, X, -8), (0.5, X, -12), (1, X, -8)], 2: [(0, X, 6), (0.5, X, 10), (1, X, 6)],
+                             4: [(0, Y, 12), (0.5, Y, -12), (1, Y, 12)], 'lift': [(0, 0.0), (0.5, 0.02), (1, 0.0)]})
+    # a head-butt: rear back, lunge, recover
+    out['at00'] = clip(1.0, {1: [(0, X, -8), (0.35, X, -35), (0.5, X, 25), (1, X, -8)],
+                             2: [(0, X, 6), (0.35, X, -20), (0.5, X, 30), (1, X, 6)],
+                             'lift': [(0, 0), (0.35, 0.08), (0.5, 0), (1, 0)]}, contact=0.5)
+    # a sideways swipe of the head
+    out['at10'] = clip(1.0, {1: [(0, Y, 0), (0.35, Y, -40), (0.5, Y, 40), (1, Y, 0)],
+                             2: [(0, Y, 0), (0.35, Y, -20), (0.5, Y, 30), (1, Y, 0)]}, contact=0.5)
+    # a tail flick over the back
+    out['at20'] = clip(1.0, {3: [(0, X, 0), (0.4, X, -30), (0.55, X, 20), (1, X, 0)],
+                             4: [(0, X, 0), (0.4, X, -60), (0.55, X, 40), (1, X, 0)]}, contact=0.55)
+    # rolls onto its side
+    out['ded0'] = clip(1.5, {0: [(0, Z, 0), (0.6, Z, 15), (1, Z, 85)], 2: [(0, X, 0), (1, X, 25)],
+                             4: [(0, X, 0), (1, X, 20)], 'lift': [(0, 0), (0.6, 0.05), (1, -0.05)]})
+    out['cor0'] = clip(0.1, {0: [(0, Z, 85), (1, Z, 85)], 2: [(0, X, 25), (1, X, 25)],
+                             4: [(0, X, 20), (1, X, 20)], 'lift': [(0, -0.05), (1, -0.05)]})
     return out
 
 
@@ -197,7 +240,7 @@ def glb(path):
     nodes[jn[2]].setdefault('children', []).append(len(nodes) - 1)
 
     anims = []
-    for name, (secs, rot, tr) in clips().items():
+    for name, (secs, rot, tr, contact) in clips().items():
         ch, sm = [], []
         n = len(next(iter(rot.values())))
         times = add(np.linspace(0, secs, n).astype('<f4'), 5126, 'SCALAR', None, True)
@@ -208,6 +251,8 @@ def glb(path):
             sm.append({'input': times, 'output': add(tt.astype('<f4'), 5126, 'VEC3'), 'interpolation': 'LINEAR'})
             ch.append({'sampler': len(sm) - 1, 'target': {'node': jn[j], 'path': 'translation'}})
         anims.append({'name': name, 'channels': ch, 'samplers': sm})
+        if contact is not None:
+            anims[-1]['extras'] = {'contact': round(contact * secs, 3)}
 
     doc = {
         'asset': {'version': '2.0', 'generator': 'LPS creatures example'},

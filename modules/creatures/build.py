@@ -80,29 +80,48 @@ def sheet(data, path, columns=6):
     out.save(path)
 
 
-def install(data, model_id=None):
-    """Put the DAT in the client and register it at a model id. Returns (model id, file path)."""
-    from xidat.paths import ffxi_dir, overlay
-    from xidat.ftable import load_all, model_fid, ensure_rom10, next_slot, register, slot_for
+def install(data, model_id=None, only=None):
+    """Put the DAT in the client and register it at a model id. Every overlay beside the game with
+    its own FTABLE10 gets it (a client reading any one of them sees only that overlay's table);
+    with none, the game folder's ROM10. Returns (model id, [file paths])."""
+    from xidat.paths import ffxi_dir, dats_root
+    from xidat.ftable import load_all, model_fid, ensure_rom10, next_slot, register, free_slot
     import mobs
     ffxi = ffxi_dir()
     tables = load_all(ffxi)
     rom10 = ffxi / 'ROM10'
-    ft10, vt10 = ensure_rom10(ffxi, entity_models=True)
-    over10 = overlay(ffxi=ffxi) / 'ROM10'
-    if (over10 / 'FTABLE10.DAT').exists():
-        ft10, vt10 = over10 / 'FTABLE10.DAT', over10 / 'VTABLE10.DAT'
-        tables[10] = (bytearray(ft10.read_bytes()), bytearray(vt10.read_bytes()))
-    else:
-        over10 = None
+    root = dats_root(ffxi)
+    overlays = sorted(p.parent for p in root.glob('**/ROM10/FTABLE10.DAT')) if root.exists() else []
+    if only:                                    # --overlays: just these (names under the DATs folder)
+        overlays = [o for o in overlays if o.parent.relative_to(root).as_posix() in only]
+    for o in overlays:                          # an id taken in any of them is taken
+        f, v = (o / 'FTABLE10.DAT').read_bytes(), (o / 'VTABLE10.DAT').read_bytes()
+        tables[('o', str(o))] = (bytearray(f), bytearray(v))
     mid = model_id or mobs._next_free_modelid(tables)
     fid = model_fid(mid)
-    sub, slot = slot_for(over10, rom10, fid) if over10 else next_slot(rom10, 1)
-    dst = (over10 or rom10) / str(sub) / f'{slot}.DAT'
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(data)
-    register(ft10, vt10, fid, sub, slot)
-    return mid, dst
+    written = []
+    if not overlays:
+        ft10, vt10 = ensure_rom10(ffxi, entity_models=True)
+        sub, slot = next_slot(rom10, 1)
+        overlays_tables = [(rom10, ft10, vt10, sub, slot)]
+    else:
+        overlays_tables = []
+        for o in overlays:
+            ft, vt = o / 'FTABLE10.DAT', o / 'VTABLE10.DAT'
+            fd, vd = ft.read_bytes(), vt.read_bytes()
+            if fid < len(vd) and vd[fid] == 10:  # already ours here: keep its slot
+                val = int.from_bytes(fd[fid * 2:fid * 2 + 2], 'little')
+                sub, slot = val >> 7, val & 0x7F
+            else:
+                sub, slot = free_slot(o, rom10, fid)
+            overlays_tables.append((o, ft, vt, sub, slot))
+    for base, ft, vt, sub, slot in overlays_tables:
+        dst = base / str(sub) / f'{slot}.DAT'
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        register(ft, vt, fid, sub, slot)
+        written.append(dst)
+    return mid, written
 
 
 def main():
@@ -111,6 +130,7 @@ def main():
     ap.add_argument('--out', type=Path, help='folder for the DAT (default: build/ beside the creature file)')
     ap.add_argument('--sheet', action='store_true', help='also draw a contact sheet from the DAT')
     ap.add_argument('--install', action='store_true', help='register the DAT in the client (FFXI_DIR)')
+    ap.add_argument('--overlays', help='comma-separated overlay names to install into (default: every one with its own FTABLE10)')
     ap.add_argument('--model-id', type=int, help='model id to install at (default: the creature file\'s, else the first free)')
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text())
@@ -128,9 +148,11 @@ def main():
         sheet(data, out / 'sheet.png')
         print(f'sheet: {out / "sheet.png"}')
     if a.install:
-        mid, dst = install(data, a.model_id or cfg.get('model_id'))
+        mid, dsts = install(data, a.model_id or cfg.get('model_id'),
+                            a.overlays.split(',') if a.overlays else None)
         import mobs
-        print(f'installed: model {mid} -> {dst}')
+        for dst in dsts:
+            print(f'installed: model {mid} -> {dst}')
         print(f'  LSB mob_pools.modelid: {mobs.modelid_blob(mid)}')
 
 

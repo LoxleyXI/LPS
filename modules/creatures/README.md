@@ -27,7 +27,7 @@ client and prints the `mob_pools.modelid` blob for it. A test in game: spawn any
 | `name` | the DAT's file name |
 | `model` | the glTF (.glb or .gltf), relative to the creature file |
 | `tag` | four characters naming the model's sections and texture |
-| `routines` | the set of routines written: `walker` (spawn, idle, walk, run, turns) |
+| `routines` | the set of routines written: `walker` (spawn, idle, walk, run, turns) or `fighter` (that plus melee swings from `at00`/`at10`/`at20`, being hit, death and the corpse; needs `ded0` and `cor0`) |
 | `clips` | `{"idl0": "<animation name>", ...}`; default: every animation under its own name |
 | `rate` | keyframes per game frame (30 a second), default 0.5 |
 | `texture_size` | 256 (default) or 512 |
@@ -42,6 +42,9 @@ client and prints the `mob_pools.modelid` blob for it. A test in game: spawn any
   flat. Alpha below 250 makes a cut-out (DXT3).
 - **Animations** named for the clips they become, keying joint rotations and translations
   (scale is ignored), in place (no root motion). Every creature needs `idl0`, `wlk0` and `run0`.
+- **Contact frames:** an attack animation's `extras` names when the hit lands, in seconds
+  (`{"contact": 0.42}`). A fighter's swing calls the game's damage step at that moment, which is
+  when the hit's message and numbers appear. Without it, the middle of the clip.
 - **Attach points** (optional): empties named for a slot, parented to the joint they follow, or
   to no joint for the creature's own frame. Slots not given are placed round the creature's
   bounds. Names: `NAME` (nameplate), `HEAD_CENTER`, `EYE_CENTER`, `NECK`, `CHEST`,
@@ -68,5 +71,11 @@ The client's model space is Y down, a creature faces +X, its right side is -Z; a
   section start; the last part starts on a 16-byte boundary. `pop0` fades the creature in and
   runs `init`; `@tl0` and `@tr0` play a step of the walk then the idle when it turns.
 
-Verified in game: a walker (the grub) loads, draws, idles and walks. Combat routines, sounds and
-ability effects are not written yet.
+Big meshes are split over several mesh sections (a section holds 131,070 bytes of vertex data and
+128 joints). `--install` registers the model in every overlay beside the game that has its own
+FTABLE10 (`--overlays` picks some); a client reads its file tables at start-up, so a new model id
+needs a client restart, a rebuilt one only a zone change.
+
+Verified in game: a walker loads, draws, idles and walks; a fighter's swings land (their result
+messages show at the contact frame); a 20 m, 4,000-triangle dragon loads. Sounds and ability
+effects are not written yet.

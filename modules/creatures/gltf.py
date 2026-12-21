@@ -262,7 +262,11 @@ def read(path, rate=0.5):
             moved_t = np.abs(ts).max() > 1e-6
             if moved_q or moved_t:
                 tracks[j] = (qs if moved_q else None, ts if moved_t else None)
-        clips[name] = {'frames': frames, 'rate': rate, 'tracks': tracks, 'seconds': length}
+        contact = anim.get('extras', {}).get('contact')
+        if contact is not None and not isinstance(contact, list):
+            contact = [contact]
+        clips[name] = {'frames': frames, 'rate': rate, 'tracks': tracks, 'seconds': length,
+                       'contact': contact}
 
     return {'joints': joints, 'names': names, 'points': points, 'mesh': (P, N, UV, T, J, W),
             'image': _image(doc, buffers, path), 'clips': clips, 'height': height, 'radius': radius}

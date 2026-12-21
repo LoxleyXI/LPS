@@ -25,7 +25,8 @@ if __package__ in (None, ''):
 else:
     from . import dat as D, gltf
 
-ROUTINE_SETS = ('walker',)
+ROUTINE_SETS = ('walker', 'fighter')
+FLINCH = '0000803f0000803f020000000000803f0000c041000000000000'   # 0x21's arguments, as retail damage routines write them
 
 
 def default_points(c):
@@ -52,15 +53,80 @@ def default_points(c):
     return {D.ATTACH[k]: v for k, v in pts.items()}
 
 
-def routines(kind):
-    if kind == 'walker':                        # stands, walks, runs, turns: what a townsperson has
-        return [
-            D.routine('init', []),
-            D.routine('pop0', [D.fade(2, 0, (0, 0, 0, 0)), D.appear(2), D.fade(86, 86), D.link('init')]),
-            D.routine('@tl0', [D.play('wlk?', 15, 64, 30, 0, 1, 0x10), D.play('idl?', 112, 112, 30, 30, 1)]),
-            D.routine('@tr0', [D.play('wlk?', 15, 64, 30, 0, 1, 0x20), D.play('idl?', 112, 112, 30, 30, 1)]),
-        ]
-    raise ValueError(f'routine set {kind!r}: one of {", ".join(ROUTINE_SETS)}')
+def routines(kind, clips=None):
+    """The routine set: `walker` (spawn, idle, turns: what a townsperson has) or `fighter` (that
+    plus melee swings from at00/at10/at20, being hit, death and the corpse). clips: {name: clip
+    from the glTF reader}, for the swings' lengths and contact frames."""
+    if kind not in ROUTINE_SETS:
+        raise ValueError(f'routine set {kind!r}: one of {", ".join(ROUTINE_SETS)}')
+    out = [
+        D.routine('init', []),
+        D.routine('pop0', [D.fade(2, 0, (0, 0, 0, 0)), D.appear(2), D.fade(86, 86), D.link('init')]),
+        D.routine('@tl0', [D.play('wlk?', 15, 64, 30, 0, 1, 0x10), D.play('idl?', 112, 112, 30, 30, 1)]),
+        D.routine('@tr0', [D.play('wlk?', 15, 64, 30, 0, 1, 0x20), D.play('idl?', 112, 112, 30, 30, 1)]),
+    ]
+    if kind == 'walker':
+        return out
+    clips = clips or {}
+    swings = 0
+    for k, clip in enumerate(('at00', 'at10', 'at20')):
+        c = clips.get(clip)
+        if not c:
+            continue
+        frames60 = max(2, round(c['seconds'] * 60))
+        contact = (c.get('contact') or [c['seconds'] * 0.5])[0]
+        out.append(D.swing(f'ati{swings}', clip[:3] + '?', frames60, round(contact * 60)))
+        swings += 1
+    if not swings:
+        raise ValueError('a fighter needs at least one attack clip (at00, at10, at20)')
+    ded = clips.get('ded0')
+    ded60 = max(2, round(ded['seconds'] * 60)) if ded else 2
+    out += [
+        D.routine('damg', [D.link('chit', op=0x09), D.raw(0x21, 2, 0, FLINCH)]),
+        D.routine('ldam', [D.link('lhit', op=0x09), D.raw(0x21, 2, 0, FLINCH)]),
+        D.routine('sdam', []),
+        D.routine('chit', [D.link('hit2')]),
+        D.routine('sway', []),
+        D.routine('pary', []),
+        D.routine('gurd', []),
+        D.routine('cnt0', [D.raw(0x5C, 0, 0, '00000000')]),
+        D.routine('atk0', [D.raw(0x5D, 1, 0, ''), D.raw(0x32, 0, 0, '')]),
+        D.routine('dead', [D.play('ded?', ded60, ded60, 20, 10, 1), D.play('cor?', 2, 2, 0, 0, 0)]),
+        D.routine('corp', [D.play('cor?', 2, 2, 0, 0, 0)]),
+    ]
+    return out
+
+
+def split(P, N, UV, T, J, W, max_bytes=0xFFFF * 2, max_joints=128):
+    """The mesh in pieces each one 0x2A section can hold: its vertex data is counted in 16-bit
+    words (at most 131,070 bytes: 24 a vertex on one joint, 56 on two) and its joint list indexed
+    in 7 bits (128 joints). Triangles are taken in the file's order; a vertex shared across a cut
+    is written in both pieces."""
+    pieces, cur, used, joints, size = [], [], {}, set(), 0
+    for tri in T:
+        new = [v for v in tri if v not in used]
+        add = sum(56 if W[v, 1] > 0 else 24 for v in set(new))
+        nj = joints | {int(J[v, k]) for v in tri for k in (0, 1) if W[v, k] > 0}
+        if cur and (size + add > max_bytes or len(nj) > max_joints):
+            pieces.append((cur, used))
+            cur, used, joints, size = [], {}, set(), 0
+            new = list(tri)
+            add = sum(56 if W[v, 1] > 0 else 24 for v in set(new))
+            nj = {int(J[v, k]) for v in tri for k in (0, 1) if W[v, k] > 0}
+        for v in tri:
+            if v not in used:
+                used[v] = len(used)
+        cur.append(tri)
+        joints, size = nj, size + add
+    if cur:
+        pieces.append((cur, used))
+    out = []
+    for tris, used in pieces:
+        idx = np.array(list(used), dtype=np.int64)
+        remap = {v: i for v, i in used.items()}
+        Tk = np.array([[remap[v] for v in t] for t in tris], dtype=np.int64)
+        out.append((P[idx], N[idx], UV[idx], Tk, J[idx], W[idx]))
+    return out
 
 
 def texture_section(sid, name, image, size, gain=0.5):
@@ -112,11 +178,17 @@ def build(config, here=Path('.')):
         if need not in want:
             raise ValueError(f'no {need} clip: every creature needs idl0, wlk0 and run0')
 
+    kind = config.get('routines', 'walker')
+    if kind == 'fighter':
+        for need in ('ded0', 'cor0'):
+            if need not in want:
+                raise ValueError(f'no {need} clip: a fighter needs ded0 and cor0')
     parts = [D.folder(tag)]
-    parts += routines(config.get('routines', 'walker'))
+    parts += routines(kind, {k: c['clips'][v] for k, v in want.items()})
     parts.append(texture_section(tag, texname, image, config.get('texture_size', 256)))
     parts.append(D.skeleton_section(tag, c['joints'], points, D.default_boxes(c['height'], c['radius'])))
-    parts.append(D.mesh_section(tag, rest, P, N, UV, T, J, W, texname))
+    for k, (Pk, Nk, UVk, Tk, Jk, Wk) in enumerate(split(P, N, UV, T, J, W)):
+        parts.append(D.mesh_section(tag if k == 0 else f'{tag[:3]}{k}', rest, Pk, Nk, UVk, Tk, Jk, Wk, texname))
     parts += clips
     parts.append(D.info())
     parts.append(D.end())
