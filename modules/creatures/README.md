@@ -1,0 +1,72 @@
+# Creatures
+
+Original creature models: a rigged glTF of your own in, an entity model DAT out. Nothing in the
+result comes from a game file, so the DAT can be shipped as it is. The game's own files are read
+only when installing, to find a free model id and file slot.
+
+```bash
+python3 modules/creatures/build.py creature.json --sheet                 # build/<name>.DAT and a contact sheet
+env FFXI_DIR=<game folder> python3 modules/creatures/build.py creature.json --install --model-id 15177
+```
+
+`--sheet` reads the finished DAT back (skeleton, mesh, every clip) and draws it posed by the
+client's rules, so what it checks is the file, not the glTF. `--install` registers the DAT in the
+client and prints the `mob_pools.modelid` blob for it. A test in game: spawn any mob and call
+`setModelId(<id>)` on it (a dressed humanoid NPC ignores a model id).
+
+`examples/grub/`: a test creature made in code (`python3 make.py` writes `grub.glb`).
+
+## The creature file
+
+```json
+{ "name": "Grub", "model": "grub.glb", "tag": "grub", "routines": "walker" }
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | the DAT's file name |
+| `model` | the glTF (.glb or .gltf), relative to the creature file |
+| `tag` | four characters naming the model's sections and texture |
+| `routines` | the set of routines written: `walker` (spawn, idle, walk, run, turns) |
+| `clips` | `{"idl0": "<animation name>", ...}`; default: every animation under its own name |
+| `rate` | keyframes per game frame (30 a second), default 0.5 |
+| `texture_size` | 256 (default) or 512 |
+| `model_id` | where `--install` puts it |
+
+## The glTF
+
+- **One skin**, the creature's mesh skinned to it, in its rest pose, **Y up, facing +Z**, standing
+  on y = 0, in metres. Up to four weights per vertex; the two strongest are kept (the client takes
+  two). At most 128 joints touch the mesh.
+- **One base colour texture**, square. Paint the shading in: the client's light on creatures is
+  flat. Alpha below 250 makes a cut-out (DXT3).
+- **Animations** named for the clips they become, keying joint rotations and translations
+  (scale is ignored), in place (no root motion). Every creature needs `idl0`, `wlk0` and `run0`.
+- **Attach points** (optional): empties named for a slot, parented to the joint they follow, or
+  to no joint for the creature's own frame. Slots not given are placed round the creature's
+  bounds. Names: `NAME` (nameplate), `HEAD_CENTER`, `EYE_CENTER`, `NECK`, `CHEST`,
+  `BODY_CENTER`, `MAGIC0` (where casting effects start), `REACH_A`, the hit directions `DAM_N`,
+  `DAM_NE` ... `DAM_NW` (N is the front), `CAMERA0` and the rest in `dat.py` (`ATTACH`).
+
+## The model file
+
+The client's model space is Y down, a creature faces +X, its right side is -Z; a glTF point
+(x, y, z) is (z, -y, x) there. Sections, in order: a root folder, the routines (0x07), the texture
+(0x20), the skeleton (0x29), the skinned mesh (0x2A), the clips (0x2B), info (0x45), end.
+
+- **Skeleton:** joint 0 is the root (the actor's place and heading), joint 1 an identity child, the
+  glTF's joints from 2, parents first. Each joint's second byte is 1 when it has no children. After
+  the joints: 128 attach points, then the box block (three boxes and three vectors, the rest 0xCD).
+- **Mesh:** single-jointed vertices first, then double-jointed; a vertex's position is stored in
+  each joint's frame multiplied by that joint's weight, its normal unweighted. Triangles are
+  clockwise-front, at most 128 per draw.
+- **Clips:** each joint's change from the rest pose: the rotation is multiplied on before the rest
+  rotation, the translation added to the rest translation. Joints 0 and 1 carry no rotation
+  channels and constant translation (0) and scale (1); marking those absent instead makes the
+  client scale the model to nothing and back.
+- **Routines:** a timeline of commands in 60ths of a second. Offsets in the header count from the
+  section start; the last part starts on a 16-byte boundary. `pop0` fades the creature in and
+  runs `init`; `@tl0` and `@tr0` play a step of the walk then the idle when it turns.
+
+Verified in game: a walker (the grub) loads, draws, idles and walks. Combat routines, sounds and
+ability effects are not written yet.
