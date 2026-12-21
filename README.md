@@ -231,9 +231,10 @@ seed.
 `modules/outdoors/trace.py` cuts a piece of an existing zone into a frozen land, to use as a
 region of yours (a closed area beside your fields, say):
 
-- `frozen_window(zone, kit, (i0, j0, W, D), start, name_of, edge=None)`: a window of a zone laid
-  on its own kit's tiles (canyons, fields), copied whole: tiles, props, and pieces built like
-  tiles that the kit doesn't lay. With `edge="rock"` the window's outer ring is walled with rock.
+- `frozen_window(zone, kit, (i0, j0, W, D), start, name_of, edge="rock")`: a window of a zone
+  laid on its own kit's tiles (canyons, fields): tiles, props, and pieces built like tiles that
+  the kit doesn't lay, the window's outer ring walled with rock. With `edge=None` it is copied
+  whole (for a window the zone itself closes).
 - `frozen_pieces(zone, start, name_of, most=40, box=None, cap=None)`: for zones built of tunnel
   and room models instead of tiles. The pieces joined to the one at `start` are walked outward,
   nearest first; with `box` every piece inside it is taken (rooms picked by hand). Where a chosen
