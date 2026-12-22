@@ -79,6 +79,19 @@ def routines(kind, clips=None):
         swings += 1
     if not swings:
         raise ValueError('a fighter needs at least one attack clip (at00, at10, at20)')
+    # The client starts a melee round from a routine named for the round's hit count and the
+    # target's direction (a1nn, a2ee, ... ; f0 for straight ahead), as retail dragons have them:
+    # each runs at<dir>, which picks one of the swings at random (0x3D/0x3E open and close a
+    # random choice of the blocking links 0x3B between them). Without these the hit still lands
+    # but no swing is drawn.
+    pick = [D.raw(0x3D)] + [D.link(f'ati{k}', op=0x3B) for k in range(swings)] + [D.raw(0x3E, 1)]
+    for d in ('nn', 'ne', 'ee', 'es', 'ss', 'sw', 'ww', 'wn'):
+        out.append(D.routine(f'at{d}', pick))
+        for n in (1, 2, 3):
+            out.append(D.routine(f'a{n}{d}', [D.link(f'at{d}', 1)]))
+    out.append(D.routine('atf0', pick))
+    for n in (1, 2, 3):
+        out.append(D.routine(f'a{n}f0', [D.link('atf0')]))
     ded = clips.get('ded0')
     ded60 = max(2, round(ded['seconds'] * 60)) if ded else 2
     out += [
@@ -95,6 +108,33 @@ def routines(kind, clips=None):
         D.routine('corp', [D.play('cor?', 2, 2, 0, 0, 0)]),
     ]
     return out
+
+
+FLINCH25 = '0000803f0000803f020000000000803f0000204200000000'   # 0x25's arguments, as retail moves write them
+
+
+def move_dat(tag, clip_body, frames60, contact60):
+    """A monster ability's file (a TP move): its own folder, the `main` routine the client runs for
+    it, `sub1` for the moment it lands, and the caster's motion clip carried inside as `wz00`,
+    shaped like retail moves. main locks the caster for the move, plays wz00, runs sub1 at the
+    contact frame (the target flinches and the game shows the damage, `mdam`), then `proc` to
+    finish. clip_body: a 0x2B section body made for the creature's skeleton. Times in 60ths."""
+    L = max(2, frames60)
+    hit = max(1, min(contact60, L - 1))
+    main = D.routine('main', [
+        D.raw(0x1F, 0, L, '00000000'),
+        D.raw(0x2F, 0, L),
+        D.raw(0x2E, 0, L),
+        D.raw(0x20, 0, max(1, L - 28), '00000000'),
+        D.raw(0x59, 0, L),
+        D.link('stnm'),
+        D.play('wz00', hit, L, 0, 12, 1),
+        D.link('sub1', max(1, L - hit)),
+        D.link('proc', 24),
+        D.raw(0x28, 0, 0, '00004041'),
+    ])
+    sub1 = D.routine('sub1', [D.raw(0x25, 2, 28, FLINCH25), D.link('mdam')])
+    return b''.join([D.folder(tag[:3] + '_'), sub1, main, D.section('wz00', 0x2B, clip_body), D.end()])
 
 
 def split(P, N, UV, T, J, W, max_bytes=0xFFFF * 2, max_joints=128):
@@ -193,10 +233,20 @@ def build(config, here=Path('.')):
     parts.append(D.info())
     parts.append(D.end())
     data = b''.join(parts)
+    moves = []
+    for m in config.get('moves', []):
+        a = c['clips'].get(m['clip'])
+        if not a:
+            raise ValueError(f"move {m.get('anim')}: no animation {m['clip']!r} in the glTF")
+        body = D.sections(D.clip_section('wz00', n_joints, a['frames'], a['rate'], a['tracks']))[0][2]
+        L = max(2, round(a['seconds'] * 60))
+        contact = round((a.get('contact') or [a['seconds'] * 0.5])[0] * 60)
+        moves.append((m['anim'], move_dat(tag, body, L, contact)))
     report = {
         'joints': n_joints, 'vertices': len(P), 'triangles': len(T),
         'double_jointed': int((W[:, 1] > 0).sum()), 'height': round(c['height'], 3),
         'radius': round(c['radius'], 3), 'clips': {k: c['clips'][v]['frames'] for k, v in want.items()},
         'named_points': sorted(k for k, v in D.ATTACH.items() if v in c['points']), 'bytes': len(data),
+        'moves': [a for a, _ in moves],
     }
-    return data, report
+    return data, report, moves

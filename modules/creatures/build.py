@@ -80,6 +80,42 @@ def sheet(data, path, columns=6):
     out.save(path)
 
 
+def move_fid(anim):
+    """The file a monster ability's animation number names (the client's own mapping)."""
+    return anim + (0x0F3C if anim < 0x200 else 0xC1EF if anim < 0x600 else 0xE739 if anim < 0x800 else 0x14B07)
+
+
+def install_file(data, fid, only=None):
+    """Register any DAT at a file id, the way `install` does a model. Returns the paths written."""
+    from xidat.paths import ffxi_dir, dats_root
+    from xidat.ftable import ensure_rom10, next_slot, register, free_slot
+    ffxi = ffxi_dir()
+    rom10, root = ffxi / 'ROM10', dats_root(ffxi)
+    overlays = sorted(p.parent for p in root.glob('**/ROM10/FTABLE10.DAT')) if root.exists() else []
+    if only:
+        overlays = [o for o in overlays if o.parent.relative_to(root).as_posix() in only]
+    targets = []
+    if not overlays:
+        ft, vt = ensure_rom10(ffxi, entity_models=True)
+        targets.append((rom10, ft, vt) + next_slot(rom10, 1))
+    for o in overlays:
+        ft, vt = o / 'FTABLE10.DAT', o / 'VTABLE10.DAT'
+        fd, vd = ft.read_bytes(), vt.read_bytes()
+        if fid < len(vd) and vd[fid] == 10:
+            val = int.from_bytes(fd[fid * 2:fid * 2 + 2], 'little')
+            targets.append((o, ft, vt, val >> 7, val & 0x7F))
+        else:
+            targets.append((o, ft, vt) + free_slot(o, rom10, fid))
+    out = []
+    for base, ft, vt, sub, slot in targets:
+        dst = base / str(sub) / f'{slot}.DAT'
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        register(ft, vt, fid, sub, slot)
+        out.append(dst)
+    return out
+
+
 def install(data, model_id=None, only=None):
     """Put the DAT in the client and register it at a model id. Every overlay beside the game with
     its own FTABLE10 gets it (a client reading any one of them sees only that overlay's table);
@@ -135,7 +171,7 @@ def main():
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text())
     here = a.config.resolve().parent
-    data, report = build(cfg, here)
+    data, report, moves = build(cfg, here)
     out = a.out or here / 'build'
     out.mkdir(parents=True, exist_ok=True)
     dat = out / f"{cfg['name'].replace(' ', '_')}.DAT"
@@ -147,7 +183,13 @@ def main():
     if a.sheet:
         sheet(data, out / 'sheet.png')
         print(f'sheet: {out / "sheet.png"}')
+    for anim, mdata in moves:
+        (out / f'move_{anim}.DAT').write_bytes(mdata)
+        print(f'move {anim}: {out / f"move_{anim}.DAT"} ({len(mdata):,} bytes, file id {move_fid(anim)})')
     if a.install:
+        for anim, mdata in moves:
+            for dst in install_file(mdata, move_fid(anim), a.overlays.split(',') if a.overlays else None):
+                print(f'installed: move {anim} -> {dst}')
         mid, dsts = install(data, a.model_id or cfg.get('model_id'),
                             a.overlays.split(',') if a.overlays else None)
         import mobs
