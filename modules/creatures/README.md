@@ -31,6 +31,7 @@ client and prints the `mob_pools.modelid` blob for it. A test in game: spawn any
 | `clips` | `{"idl0": "<animation name>", ...}`; default: every animation under its own name |
 | `rate` | keyframes per game frame (30 a second), default 0.5 |
 | `texture_size` | 256 (default) or 512 |
+| `scale` | multiplies the whole creature (mesh, skeleton, attach points and the clips' movement), default 1 |
 | `model_id` | where `--install` puts it |
 
 ## The glTF

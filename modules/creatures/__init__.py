@@ -194,6 +194,16 @@ def texture_section(sid, name, image, size, gain=0.5):
 def build(config, here=Path('.')):
     """The DAT for a creature file (a dict; paths relative to `here`). Returns (bytes, report)."""
     c = gltf.read(here / config['model'], rate=config.get('rate', 0.5))
+    k = float(config.get('scale', 1.0))
+    if k != 1.0:                                # the whole creature, its motion with it
+        c['joints'] = [(p, q, tuple(np.asarray(t) * k)) for p, q, t in c['joints']]
+        P, N, UV, T, J, W = c['mesh']
+        c['mesh'] = (P * k, N, UV, T, J, W)
+        c['points'] = {s: (j, tuple(np.asarray(o) * k)) for s, (j, o) in c['points'].items()}
+        for clip in c['clips'].values():
+            clip['tracks'] = {j: (r, None if t is None else t * k) for j, (r, t) in clip['tracks'].items()}
+        c['height'] *= k
+        c['radius'] *= k
     tag = config.get('tag', config['name'][:4].lower()).ljust(4, '_')[:4]
     texname = config.get('texture_name', f"lps     {tag}").ljust(16)[:16]
     if c['image'] is None:
