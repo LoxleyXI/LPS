@@ -2,10 +2,11 @@
 
     python3 modules/creatures/build.py creature.json [--out DIR] [--sheet] [--install [--model-id N]]
 
---install registers the DAT in the client (FFXI_DIR): in the ffxi-hd overlay's ROM10 when it has
-its own FTABLE10 (the client sees only that one then), else the game folder's ROM10, at the
-creature's model id (`model_id` in the creature file, --model-id, else the first free one from
-15000). It prints the model id; LSB's mob_pools.modelid for it is `mobs.modelid_blob(id)`.
+--install registers the DAT in the client (FFXI_DIR): in every overlay beside the game with its
+own FTABLE10 (a client reading one sees only that overlay's table; --overlays picks some), else the
+game folder's ROM10, at the creature's model id (`model_id` in the creature file, --model-id, else
+the first free one from 15000). Its moves' files and sounds go the same way. It prints the model
+id; LSB's mob_pools.modelid for it is `mobs.modelid_blob(id)`.
 
 --sheet reads the DAT back (skeleton, mesh, every clip) and draws a contact sheet of it, posed
 by the client's own rules, so what is checked is the file, not the glTF.
