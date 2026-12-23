@@ -83,6 +83,10 @@ if args.out:
         print(f"effect layers: {e['generators']} generators for {e['placements']} placements (effe/{e['folder']}, "
               f"{e['generator_bytes']:,d} bytes), {e['meshes']} meshes ({e['mesh_bytes']:,d} bytes), "
               f"{e['textures']} textures ({e['texture_bytes']:,d} bytes); file {w['file_bytes']:,d} bytes")
+    for c in o.get("cuts", []):
+        print(f"floor cut: {Path(c['model']).name} at {c['at'][:2]}: {c['render']:,d} render and "
+              f"{c['collision']:,d} collision floor triangles removed"
+              + ("" if c["solid"] else " (it doesn't collide: a solid prop must be the ground there, or players fall through)"))
     if "chambers" in report:
         import json
         side = Path(str(args.out) + ".chambers.json")

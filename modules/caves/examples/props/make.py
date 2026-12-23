@@ -275,6 +275,11 @@ def glb(prop, path):
             "POSITION": add(cp.astype("<f4"), 5126, "VEC3", 34962, True)},
             "indices": add(ct.astype("<u4").ravel(), 5125, "SCALAR", 34963)}]})
         nodes.append({"name": prop["name"] + "_collision", "mesh": 1})
+    for name, ep, et in prop.get("extra", []):         # more position-only meshes (a floor cut's footprint)
+        meshes.append({"name": name, "primitives": [{"attributes": {
+            "POSITION": add(ep.astype("<f4"), 5126, "VEC3", 34962, True)},
+            "indices": add(et.astype("<u4").ravel(), 5125, "SCALAR", 34963)}]})
+        nodes.append({"name": name, "mesh": len(meshes) - 1})
     materials, textures, images = [], [], []
     for m in prop["materials"]:
         pbr = {"metallicFactor": 0, "roughnessFactor": 1}

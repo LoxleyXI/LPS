@@ -23,6 +23,8 @@ Props and surfaces can also be files of our own: glTF props (gltf_props.py) scat
 put by hand ("place"), and image files as surface textures. See README.md ("Props of our own").
 "effects" places effect layers (effect_layers.py): glTF meshes drawn by the zone's particle system,
 their textures scrolling, as retail animates lava and water (README.md, "Effect layers").
+A placed prop or effect layer whose glTF has a `cut` mesh takes the generated floor out under it, so
+it can sit sunk into the ground (cuts.py; README.md, "Floor cuts").
 
 Test builds (write only where you say, never into the game install):
     python3 modules/caves/build.py --clone 203 --seed 1336 --rooms 5 --out /tmp/410.DAT
@@ -62,7 +64,7 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
     a chambers layout, each chamber's measurements and any warnings (chambers.report,
     chambers.check_spacing). root: as geometry_for's."""
     from zonekit import writer as ffxi_zone
-    from . import kits, props, gltf_props, effect_layers
+    from . import kits, props, gltf_props, effect_layers, cuts
     settings, styles, geometry = geometry_for(settings, root)
     seed = settings.get("seed", 1)
     rule_sets = []                                     # (source zone, rules) for add_props
@@ -128,6 +130,14 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
         fx_kit = effect_layers.kit(fx_items)
         fx_places = effect_layers.placements(geometry["net"], geometry, fx_items, fx_kit)
     geometry["collision"].pop("_cells", None)
+    # floor cuts: measured on the whole floor above, then the floor under each footprint goes
+    cut_list = []
+    for items, places in ((listed, hand), (fx_items, fx_places)):
+        cut_list += cuts.collect(items, places, lambda it: cuts.footprint(it["model"], it.get("cut")))
+    if cut_list:
+        cut_report = cuts.apply(geometry, cut_list)
+        if report is not None:
+            report.setdefault("own", {})["cuts"] = cut_report
     avoid = [props.taken_circle(own, p) for p in hand] + [props.taken_circle(fx_kit, p) for p in fx_places]
     for spec in rule_sets:
         add_props(geometry, spec, seed, own=own, avoid=avoid)
@@ -192,6 +202,8 @@ def _add_placed(geometry, kit, textures, placements):
         n = np.cross(tw[:, 1] - tw[:, 0], tw[:, 2] - tw[:, 0])
         n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
         col["wall"] = np.concatenate([col["wall"], np.abs(n[:, 2]) < 0.5])
+        if "floor" in col:                             # a prop's ground is never cut
+            col["floor"] = np.concatenate([col["floor"], np.zeros(len(tw), bool)])
     block = props.for_writer(kit, textures, placements)
     if earlier:
         block = {"sections": earlier["sections"] + [b for b in block["sections"] if b not in earlier["sections"]],

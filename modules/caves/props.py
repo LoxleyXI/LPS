@@ -146,7 +146,8 @@ def place_listed(net, geometry, items, kit):
     at: east and north in the cave frame, from the chamber's centre when one is named. yaw: compass
     degrees the prop's front (+Z) faces, 0 east, 90 north. The prop stands on the floor under it
     (the collision mesh, cast down from above the room's floor), less `sink` (a fraction of its
-    height) and plus `lift` (yalms). solid: as a rule's (see _solid)."""
+    height) and plus `lift` (yalms). solid: as a rule's (see _solid). Each placement keeps the floor
+    height it was measured on ("floor"), for floor cuts (cuts.py)."""
     rooms = {r.name: r for r in net.rooms}
     out = []
     for it in items:
@@ -165,10 +166,11 @@ def place_listed(net, geometry, items, kit):
         if z is None:
             raise ValueError(f"place: {it['model']} at ({x:.1f}, {y:.1f}) has no floor under it")
         scale = float(it.get("scale", 1.0))
+        ground = z
         z += float(it.get("lift", 0.0)) - float(it.get("sink", 0.0)) * (k["hi"][1] - k["lo"][1]) * scale
         yaw = math.radians(90.0 - float(it.get("yaw", 0.0)))   # compass -> the object's own turn
         out.append({"mesh": it["model"], "pos": (x, y, z), "yaw": yaw, "scale": scale,
-                    "solid": _solid(it.get("solid"), k)})
+                    "solid": _solid(it.get("solid"), k), "floor": ground})
     return out
 
 

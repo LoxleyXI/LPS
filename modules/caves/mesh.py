@@ -242,7 +242,8 @@ def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=Non
                                     st["overlay"])
     wall = np.abs(n[:, 2]) < 0.5
     return {"meshes": meshes,
-            "collision": {"positions": verts.astype(np.float32), "triangles": tris.astype(np.int32), "wall": wall},
+            "collision": {"positions": verts.astype(np.float32), "triangles": tris.astype(np.int32), "wall": wall,
+                          "floor": np.isin(mat, (FLOOR, SHORE, BED))},       # what a floor cut may take (cuts.py)
             "rooms": [{"name": r.name, "kind": r.kind, "floor": r.floor, "feature": r.feature,
                        "lobes": [(lb.x, lb.y, lb.r) for lb in r.lobes]} for r in net.rooms],
             "net": net, "voxel": voxel}

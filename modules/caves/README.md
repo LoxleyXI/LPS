@@ -52,6 +52,7 @@ the build reads the player's own client files.
 | `props` groups | kit | models, where, how many per lobe, scale, solid, sink. glTF props of our own: see below. |
 | `place` | zone | props put by hand (glTF files), by chamber or cave position. See "Props of our own". |
 | `effects` | zone | effect layers: scrolling, blended surfaces (lava, water) drawn by the particle system. See "Effect layers". |
+| `cut`, `cut_margin` | `place`, `effects` entry | take the generated floor out under the entry's footprint, so it sits sunk into the ground. See "Floor cuts". |
 | `mobs` | zone | types (pool to clone, model to clone + scale/recolour), spawns by room. See `server.py`, `spawns.py`. |
 | `light` | zone | the light colours in every time of day's environment: `{"model_ambient": "#969498", "terrain_ambient": "#7d787e"}` (also `model_sun`, `terrain_sun`). `model` lights props, `terrain` the ground. Raise the ambients when walls and props read as silhouettes: a low ambient leaves every face turned from the light near black. |
 | `layout`, `chambers` | zone | `"chambers"`: sealed arenas listed one by one instead of a grown network. See below. |
@@ -191,7 +192,8 @@ Paths are relative to the zone file's folder (in a kit file, to the kit's folder
 | `yaw` | compass degrees the prop's front (+Z) faces: 0 east, 90 north (default 0). |
 | `scale` | one number (default 1). |
 | `solid` | `true`: you can't walk through it; `false`: you can. Default: solid when the file has a collision mesh. |
-| `sink`, `lift` | bed it in by this fraction of its height; raise it by this many yalms. |
+| `sink`, `lift` | bed it in by this fraction of its height; raise it by this many yalms (negative lowers it). |
+| `cut`, `cut_margin` | a floor cut under it: see "Floor cuts". |
 
 Each stands on the floor under it: a line cast straight down onto the collision mesh from 6 yalms
 above the room's floor. Rule props keep clear of props put by hand.
@@ -249,6 +251,8 @@ For whoever makes the model, in Blender or anything that exports glTF 2.0.
   each, and about 230 bytes per placement besides), so keep it under about 50 triangles. Without a
   collision mesh, a prop placed `"solid": true` collides with its drawn triangles: fine for
   low-poly props, wasteful for detailed ones.
+- **Floor cut:** a mesh or node named `cut`, or ending in it, is never drawn: it is the outline of
+  the floor the prop takes away when placed by hand (see "Floor cuts").
 - **Textures:** one base colour texture per material (PNG or JPEG, embedded or beside the file).
   Each side a power of two from 8 to 1024 (512 x 256 is fine); anything else is refused. Every
   zone texture is DXT3, one byte a pixel: 128 x 128 is 16 KiB, 256 x 256 64 KiB, 512 x 512 256 KiB,
@@ -310,6 +314,7 @@ floor raycast, same keys) and carries its layers:
 | `model` | the glTF file the layer shape comes from. |
 | `mesh` | a mesh's (or node's) name in it; default every drawn mesh in the file. |
 | `chamber`, `at`, `yaw`, `scale`, `lift`, `sink` | as for `place` (above). `scale` is one number. |
+| `cut`, `cut_margin` | a floor cut under it, as for `place`: see "Floor cuts". |
 | `fade` | `[near, far]` yalms: it fades out between them (default `[60, 80]`). |
 | `cull` | not drawn beyond this (default `far + 2`). |
 | `layers` | bottom first, one generator each. |
@@ -320,7 +325,7 @@ floor raycast, same keys) and carries its layers:
 | `blend` | `alpha` (cover by the texture's alpha), `additive` (add light: black adds nothing) or `darken` (subtract: the brighter the texture, the darker the result). Default `alpha`. |
 | `tint` | `[r, g, b, a]` bytes multiplying the texture: 128 is neutral, above brightens (glow), the alpha 128 opaque. Default `[128, 128, 128, 128]`. |
 | `scroll` | `[u, v]` added to the texture coordinates each frame (60 a second): 0.0005 is one repeat in about 33 s. Default `[0, 0]`. |
-| `lift` | yalms above the placement. Default 0.1 x (layer number + 1): 0.1, 0.2, 0.3 ... |
+| `lift` | yalms above the placement; negative puts the layer below the floor (in a bowl, see "Floor cuts"). Default 0.1 x (layer number + 1): 0.1, 0.2, 0.3 ... |
 | `fade` | this layer's own `[near, far]`. |
 | `bias` | depth bias, a draw order hint (default -0.01 x (layer number + 1)). |
 | `depth_write` | `true` writes depth (an opaque base layer, as retail's sometimes are). Default `false`. |
@@ -342,7 +347,8 @@ effect layers: 6 generators for 2 placements (effe/lpfx, 2,048 bytes), 3 meshes 
 - **UVs:** lay them flat, in yalms divided by how big one repeat should be (the example: one
   repeat every 6 yalms), so the texture keeps its size whatever the outline.
 - **Ground:** the layers are flat and the cave floor is not. Place them on level floor, or `sink`
-  them a little; the floor shows through where it rises above the layers.
+  them a little; the floor shows through where it rises above the layers. To sink them below
+  the floor, put them in a bowl with a floor cut (see "Floor cuts").
 - **Textures must tile:** they slide for ever, so every edge must meet its opposite. 128 x 128 is
   enough for most (16 KiB each); retail uses 64 to 256.
 - **A typical stack:** a base (`alpha`, mostly opaque, warm tint); a crust (`alpha`, mostly
@@ -352,6 +358,67 @@ effect layers: 6 generators for 2 placements (effe/lpfx, 2,048 bytes), 3 meshes 
   `darken` takes light away (smoke shadows, a cooling skin).
 - **Water** is the same with a cool tint: a translucent base (`alpha`, tint alpha under 128),
   a ripple layer scrolling one way and a highlight (`additive`) the other.
+
+## Floor cuts (props sunk into the ground)
+
+A prop put by hand, or an effect layer entry, can take the generated floor out under its footprint,
+so it sits below the ground instead of on it: a lava trench, a pool whose basin replaces the floor.
+`cuts.py` does it; `examples/effects/` has a basin (`bowl.glb`, made by `make.py`) with a lava stack
+sunk into it (`effects_zone.json`, chamber `pool`).
+
+### In the glTF
+
+A mesh or node named `cut`, or ending in it (`trench_cut`, `cut.001`), is the footprint: flat
+triangles in the XZ plane, at any height; only its outline in plan counts. It is never drawn and
+never collides. One cut mesh may hold several pieces; their union is the footprint.
+
+### In the zone file
+
+```json
+"place":   [{"model": "lava/bowl.glb", "chamber": "fire_1", "at": [20, 6]}],
+"effects": [{"model": "lava/pool.glb", "mesh": "lava", "chamber": "fire_1", "at": [20, 6],
+             "layers": [{"texture": "lava/molten.png", "lift": -0.75}, ...]}]
+```
+
+| Key | What |
+|---|---|
+| `cut` | unset: the model's `cut` mesh cuts, if it has one. `false`: no cut. `true`: its `cut` mesh, which must be there. A name: that mesh (or node) of the file is the footprint, drawn or not, so a layer's own disc can be its cut (`"cut": "lava"`). |
+| `cut_margin` | yalms the footprint grows by (negative shrinks it). Default 0. |
+
+Every generated floor triangle (the `floor`, `shore` and `bed` surfaces and the floor overlay; never
+walls, wall feet, pillars or ceilings) whose centroid lies inside the footprint, as the placement
+puts it down (position, yaw, scale), and within 4 yalms of the floor height under the placement,
+goes from the drawn surfaces and from the collision. Floors at other levels (a dome's ceiling
+above, a pit below) stay. The placement is measured on the floor before anything is cut, so the
+prop stands where the floor was. The build says what each cut took:
+
+```
+floor cut: bowl.glb at [-180.0, 6.0]: 52 render and 26 collision floor triangles removed
+```
+
+(the render count includes the floor overlay, which is drawn over the floor triangle for triangle).
+A cut whose entry doesn't collide (every effect layer, a prop placed `"solid": false`) is flagged:
+nothing is under the player there unless a solid prop on the same spot gives the ground.
+
+### Authoring a bowl
+
+- **The rim** at y = 0 (the placement's floor), level, from a little inside the cut's edge to well
+  past it. The cave's triangles are cut whole, so the hole's edge is as ragged as the floor's
+  triangles are big (about the voxel): at voxel 2.5 the triangles left round a 5-yalm disc reached
+  0.6 yalm inside it, and the ones taken out reached 1.25 yalms beyond it. Half a yalm past the cut
+  is enough only on fine voxels; the example's rim runs from 0.6 inside the cut to 1.5 past it.
+  The rim and the floor left round it overlap at about the same height, so a rim in a different
+  colour from the floor reads as a ring.
+- **The bowl** inside the rim: down to its bottom, sloping gently enough to walk (under about 45
+  degrees), the bottom flat. The example: bottom at -0.8, 2.6 yalms across the flat, rising to the
+  rim by 4.4.
+- **Collision:** a `collision` mesh (see "Authoring props") following the bowl, coarser (the example:
+  eight sides, 56 triangles), its rim reaching past every triangle the cut takes (the example's runs
+  to 7.5 yalms), or the player falls through the gap. With it the placement is solid by default.
+- **The cut:** a disc (or any outline) just inside the bowl's rim, in the same file.
+- **Layers in the bowl:** an effects entry on the same spot, each layer with a negative `lift`: the
+  example's molten base is at -0.75, its crust at -0.7, its glow at -0.65, just over the bowl's
+  bottom at -0.8. The layer's disc may be wider than the bowl's bottom; the slope hides its edge.
 
 ## What the scanner measures
 

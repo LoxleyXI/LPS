@@ -9,7 +9,13 @@
 - crust.png: dark cooled plates with clear cracks between them (the crust, alpha blended).
 - glow.png: soft bright blobs on black (the glow, additive: black adds nothing).
 
-Each texture tiles (128 x 128). effects_zone.json places two pools in a chambers zone.
+- bowl.glb: a shallow basin sunk into the floor, for a pool that sits below the ground: a mesh "bowl"
+  (a flat bottom at -0.8 sloping up to a rim at y = 0 from 4.4 to 6.5 yalms), its collision mesh
+  ("bowl_collision", coarser, its rim out to 7.5) and a floor cut ("cut", a disc of 5 yalms): placed,
+  it takes the cave's floor out under the disc and is the ground there itself.
+
+Each texture tiles (128 x 128). effects_zone.json places two pools in a chambers zone, and a third
+in a bowl (a layer stack at lift -0.75, just over the bowl's bottom).
 """
 import importlib.util
 import math
@@ -51,6 +57,52 @@ def disc(radius=3.5, segments=40, rings=6, repeat=6.0):
     N = np.tile([0.0, 1.0, 0.0], (len(P), 1))
     UV = np.stack([P[:, 0] / repeat, P[:, 2] / repeat], 1)
     return P, N, UV, T, np.array(C, dtype=float)
+
+
+CUT_RADIUS = 5.0                    # the floor cut: the hole in the cave's floor
+# (radius, height): a flat bottom, the slope, and a level rim from just inside the cut's edge to well
+# past it: at voxel 2.5 the cave's floor triangles left round the hole reach about 0.6 yalm inside the
+# cut, and the ones taken out reached up to 1.25 yalms beyond it
+BOWL_PROFILE = [(0.0, -0.8), (2.6, -0.8), (3.2, -0.7), (3.7, -0.45), (4.1, -0.15), (4.4, -0.02),
+                (5.0, 0.0), (6.5, 0.0)]
+COLLISION_PROFILE = [(0.0, -0.8), (2.8, -0.8), (3.8, -0.4), (4.4, -0.02), (7.5, 0.0)]
+
+
+def rings(profile, segments, repeat=6.0):
+    """(P, N, UV, T): a surface of revolution round Y from profile [(radius, height)], centre out,
+    facing up (counter-clockwise seen from +Y); UVs laid flat, one repeat every `repeat` yalms."""
+    P = [(0.0, profile[0][1], 0.0)]
+    for r, y in profile[1:]:
+        for k in range(segments):
+            a = 2 * math.pi * k / segments
+            P.append((r * math.cos(a), y, r * math.sin(a)))
+    P = np.array(P)
+    T = [(0, 1 + (k + 1) % segments, 1 + k) for k in range(segments)]
+    for i in range(1, len(profile) - 1):
+        a0, b0 = 1 + (i - 1) * segments, 1 + i * segments
+        for k in range(segments):
+            k1 = (k + 1) % segments
+            T += [(a0 + k, a0 + k1, b0 + k1), (a0 + k, b0 + k1, b0 + k)]
+    T = np.array(T)
+    tri = P[T]
+    up = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 1]
+    T[up < 0] = T[up < 0][:, ::-1]
+    N = props_make.normals(P, T)
+    UV = np.stack([P[:, 0] / repeat, P[:, 2] / repeat], 1)
+    return P, N, UV, T
+
+
+def bowl():
+    """The basin, its collision and its floor cut (see the module doc)."""
+    P, N, UV, T = rings(BOWL_PROFILE, 32)
+    depth = np.clip(-P[:, 1] / 0.8, 0, 1)            # baked light: scorched dark at the bottom
+    k = 0.85 - 0.45 * depth
+    C = np.stack([k, k, k, np.ones(len(P))], 1)
+    cp, _, _, ct = rings(COLLISION_PROFILE, 8)
+    dp, _, _, dt = rings([(0.0, 0.0), (CUT_RADIUS, 0.0)], 32)
+    return {"name": "bowl", "prims": [(P, N, UV, T, C, 0)], "collision": (cp, ct),
+            "materials": [{"name": "scorched", "factor": [0.42, 0.36, 0.33, 1]}],
+            "extra": [("cut", dp, dt)]}
 
 
 def _noise(seed, octaves=((4, 1.0), (8, 0.5), (16, 0.25))):
@@ -110,6 +162,7 @@ if __name__ == "__main__":
     prop = {"name": "lava", "prims": [(P, N, UV, T, C, 0)], "collision": None,
             "materials": [{"name": "lava", "factor": [1, 1, 1, 1], "alpha": "BLEND"}]}
     props_make.glb(prop, HERE / "pool.glb")
+    props_make.glb(bowl(), HERE / "bowl.glb")
     for name, make in (("molten", molten), ("crust", crust), ("glow", glow)):
         make().save(HERE / f"{name}.png")
         print(f"{name}.png: {SIZE} x {SIZE}")

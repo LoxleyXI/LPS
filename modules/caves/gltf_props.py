@@ -20,6 +20,9 @@ triangle a second time facing the other way (retail parts are single sided).
 
 Collision: a node or mesh whose name is or ends in "collision" (pillar_collision, collision.001)
 is never drawn; its triangles are the prop's collision. Without one, the drawn triangles are.
+
+Floor cuts: a mesh or node named or ending in "cut" is a footprint (cuts.py): never drawn, never
+collides; a placement that uses it takes the generated floor out under it.
 """
 import hashlib
 import io
@@ -122,10 +125,12 @@ def load(paths, names, textures):
     """{path: kit entry} for each glTF file (see the module doc). names: Names; textures: Textures
     (shared across the build, so names never repeat and pictures are written once)."""
     from creatures import gltf
+    from . import cuts
     kit = {}
     for path in paths:
         path = Path(path)
         prims = gltf.static(path)
+        prims = [p for p in prims if not cuts.is_cut(p)]         # floor cut footprints: never drawn
         drawn = [p for p in prims if not _collision(p)]
         coll = [p for p in prims if _collision(p)]
         if not drawn:

@@ -19,7 +19,7 @@ The zone file's "effects" list (a generate block's) places them:
                  "scroll": [0.0004, 0]}, ...]}
 
 The placement is a hand-placed prop's (props.place_listed: the same floor raycast, chamber, at, yaw,
-scale, lift, sink); each placement x layer is one generator. A model's mesh is written once per layer
+scale, lift, sink, and a floor cut: cut, cut_margin, cuts.py); each placement x layer is one generator. A model's mesh is written once per layer
 texture (the texture is named inside the mesh's parts) and shared by every placement that uses it.
 """
 import hashlib
@@ -39,7 +39,8 @@ CATEGORY = b"effect  "            # an effect texture's name: category, then its
 MAX_TRIANGLES = 20000             # per layer mesh
 MAX_TEXTURE = 256                 # retail effect textures are 64 to 256 a side
 LAYER_STEP = 0.1                  # layer n sits LAYER_STEP x (n + 1) over its spot by default, as retail stacks them
-ITEM_KEYS = {"model", "mesh", "chamber", "at", "yaw", "scale", "lift", "sink", "fade", "cull", "layers"}
+ITEM_KEYS = {"model", "mesh", "chamber", "at", "yaw", "scale", "lift", "sink", "fade", "cull", "layers",
+             "cut", "cut_margin"}
 LAYER_KEYS = {"texture", "blend", "tint", "scroll", "lift", "fade", "bias", "depth_write"}
 
 
@@ -76,7 +77,8 @@ def _shape(path, mesh):
     """The layer mesh of a glTF in the FFXI object frame: [(pos, nrm, bgra, uv, tris)] per primitive,
     tris wound the retail way. mesh: the mesh's (or its node's) name, else every drawn mesh."""
     from creatures import gltf
-    prims = [p for p in gltf.static(path) if not gltf_props._collision(p)]
+    from . import cuts
+    prims = [p for p in gltf.static(path) if not gltf_props._collision(p) and not cuts.is_cut(p)]
     if mesh:
         prims = [p for p in prims if mesh.lower() in (_base(p["mesh"]), _base(p["node"]))]
         if not prims:

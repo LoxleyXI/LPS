@@ -11,6 +11,9 @@
      {"name": "pools", "at": [200, 0], "radius": [45, 40], "height": 28, "kit": "beaucedine",
       "props": {"rock": [1, 2]}}
     ],
+    "place": [
+     {"model": "bowl.glb", "chamber": "pool", "at": [20, 6]}
+    ],
     "effects": [
      {"model": "pool.glb", "mesh": "lava", "chamber": "pool", "at": [0, 0], "yaw": 30, "scale": 1.5,
       "layers": [
@@ -25,7 +28,12 @@
      {"model": "pool.glb", "mesh": "lava", "chamber": "pools", "at": [10, -8], "scale": 0.8, "fade": [40, 60],
       "layers": [
        {"texture": "molten.png", "blend": "alpha",    "tint": [255, 140, 60, 128], "scroll": [0.0, 0.0005]},
-       {"texture": "glow.png",   "blend": "additive", "tint": [255, 150, 80, 160],  "scroll": [0.0003, 0.0]}]}
+       {"texture": "glow.png",   "blend": "additive", "tint": [255, 150, 80, 160],  "scroll": [0.0003, 0.0]}]},
+     {"model": "pool.glb", "mesh": "lava", "chamber": "pool", "at": [20, 6], "yaw": 60,
+      "layers": [
+       {"texture": "molten.png", "blend": "alpha",    "tint": [255, 140, 60, 128], "scroll": [0.0004, 0.0],     "lift": -0.75},
+       {"texture": "crust.png",  "blend": "alpha",    "tint": [128, 128, 128, 128], "scroll": [0.0, 0.0008],    "lift": -0.7},
+       {"texture": "glow.png",   "blend": "additive", "tint": [220, 130, 70, 128],  "scroll": [-0.0006, 0.0003], "lift": -0.65}]}
     ]
    }
   }
