@@ -93,10 +93,10 @@ A move's `effects` in the creature file add particle effects of our own to its f
 
 | Field | Meaning |
 |---|---|
-| `kind` | `breath` (a stream from the mouth, attach slot MAGIC0), `burst` (flung out once from the target's body, or the caster's with `"on": "caster"`), `ring` (spreading on the ground under the caster), `aura` (a haze rising round the caster's body) |
+| `kind` | `breath` (a stream from the mouth, attach slot MAGIC0), `burst` (flung out once from the target's body, or the caster's with `"on": "caster"`), `ring` (on the ground under the caster, or the target with `"on": "target"`; spreading out, or closing in with a negative `growth`; its radius is 2 x `scale` yalms), `aura` (a haze rising round the caster's body) |
 | `colour` | R, G, B, A bytes, 128 neutral (additive: brighter adds more light) |
 | `texture` | `puff`, `spark`, `ring` or `shard`, drawn in code |
-| `at` | `contact` (default: fired with the hit) or `start` (with the wind-up) |
+| `at` | `contact` (default: fired with the hit), `start` (with the wind-up) or `hit` (on each target the move hits, from the move's `sub1`) |
 | `frames` | how long the generator emits, in 60ths |
 
 Any other field goes to the preset (`effects.py`: speed, scale, growth, life, count, every...).
