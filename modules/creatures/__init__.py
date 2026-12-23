@@ -113,7 +113,7 @@ def routines(kind, clips=None):
 FLINCH25 = '0000803f0000803f020000000000803f0000204200000000'   # 0x25's arguments, as retail moves write them
 
 
-def move_dat(tag, clip_body, frames60, contact60):
+def move_dat(tag, clip_body, frames60, contact60, effect_list=None):
     """A monster ability's file (a TP move): its own folder, the `main` routine the client runs for
     it, `sub1` for the moment it lands, and the caster's motion clip carried inside as `wz00`,
     shaped like retail moves. main locks the caster for the move, plays wz00, runs sub1 at the
@@ -121,6 +121,8 @@ def move_dat(tag, clip_body, frames60, contact60):
     finish. clip_body: a 0x2B section body made for the creature's skeleton. Times in 60ths."""
     L = max(2, frames60)
     hit = max(1, min(contact60, L - 1))
+    from . import effects as fx
+    fx_data, fire = fx.build(tag, effect_list) if effect_list else (b'', {'start': [], 'contact': []})
     main = D.routine('main', [
         D.raw(0x1F, 0, L, '00000000'),
         D.raw(0x2F, 0, L),
@@ -128,13 +130,15 @@ def move_dat(tag, clip_body, frames60, contact60):
         D.raw(0x20, 0, max(1, L - 28), '00000000'),
         D.raw(0x59, 0, L),
         D.link('stnm'),
+        *fire['start'],
         D.play('wz00', hit, L, 0, 12, 1),
+        *fire['contact'],
         D.link('sub1', max(1, L - hit)),
         D.link('proc', 24),
         D.raw(0x28, 0, 0, '00004041'),
     ])
     sub1 = D.routine('sub1', [D.raw(0x25, 2, 28, FLINCH25), D.link('mdam')])
-    return b''.join([D.folder(tag[:3] + '_'), sub1, main, D.section('wz00', 0x2B, clip_body), D.end()])
+    return b''.join([D.folder(tag[:3] + '_'), fx_data, sub1, main, D.section('wz00', 0x2B, clip_body), D.end()])
 
 
 def split(P, N, UV, T, J, W, max_bytes=0xFFFF * 2, max_joints=128):
@@ -251,7 +255,7 @@ def build(config, here=Path('.')):
         body = D.sections(D.clip_section('wz00', n_joints, a['frames'], a['rate'], a['tracks']))[0][2]
         L = max(2, round(a['seconds'] * 60))
         contact = round((a.get('contact') or [a['seconds'] * 0.5])[0] * 60)
-        moves.append((m['anim'], move_dat(tag, body, L, contact)))
+        moves.append((m['anim'], move_dat(tag, body, L, contact, m.get('effects'))))
     report = {
         'joints': n_joints, 'vertices': len(P), 'triangles': len(T),
         'double_jointed': int((W[:, 1] > 0).sum()), 'height': round(c['height'], 3),

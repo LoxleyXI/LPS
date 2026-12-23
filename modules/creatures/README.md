@@ -80,3 +80,25 @@ needs a client restart, a rebuilt one only a zone change.
 Verified in game: a walker loads, draws, idles and walks; a fighter's swings land (their result
 messages show at the contact frame); a 20 m, 4,000-triangle dragon loads. Sounds and ability
 effects are not written yet.
+
+## Effects
+
+A move's `effects` in the creature file add particle effects of our own to its file:
+
+```json
+{"clip": "ta00", "anim": 4001, "effects": [
+  {"kind": "breath", "colour": [144, 72, 20, 128], "texture": "puff", "frames": 150},
+  {"kind": "burst", "colour": [160, 96, 32, 128], "texture": "spark", "frames": 10, "count": 14}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `kind` | `breath` (a stream from the mouth, attach slot MAGIC0), `burst` (flung out once from the target's body, or the caster's with `"on": "caster"`), `ring` (spreading on the ground under the caster), `aura` (a haze rising round the caster's body) |
+| `colour` | R, G, B, A bytes, 128 neutral (additive: brighter adds more light) |
+| `texture` | `puff`, `spark`, `ring` or `shard`, drawn in code |
+| `at` | `contact` (default: fired with the hit) or `start` (with the wind-up) |
+| `frames` | how long the generator emits, in 60ths |
+
+Any other field goes to the preset (`effects.py`: speed, scale, growth, life, count, every...).
+`effects.py` has the generator format: a 0x80-byte header and four opcode streams, curves (0x19),
+a billboard quad (0x1F) and particle textures (0x20, colour at full range, alpha at half).
