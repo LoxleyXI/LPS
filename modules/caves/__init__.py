@@ -135,7 +135,7 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
     for items, places in ((listed, hand), (fx_items, fx_places)):
         cut_list += cuts.collect(items, places, lambda it: cuts.footprint(it["model"], it.get("cut")))
     if cut_list:
-        cut_report = cuts.apply(geometry, cut_list)
+        cut_report = cuts.apply(geometry, cut_list, settings.get("cut_detail"))
         if report is not None:
             report.setdefault("own", {})["cuts"] = cut_report
     avoid = [props.taken_circle(own, p) for p in hand] + [props.taken_circle(fx_kit, p) for p in fx_places]

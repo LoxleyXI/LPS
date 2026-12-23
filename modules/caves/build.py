@@ -85,7 +85,9 @@ if args.out:
               f"{e['textures']} textures ({e['texture_bytes']:,d} bytes); file {w['file_bytes']:,d} bytes")
     for c in o.get("cuts", []):
         print(f"floor cut: {Path(c['model']).name} at {c['at'][:2]}: {c['render']:,d} render and "
-              f"{c['collision']:,d} collision floor triangles removed"
+              f"{c['collision']:,d} collision floor triangles removed after splitting {c['render_split']:,d} and "
+              f"{c['collision_split']:,d} along the outline (+{c['render_added']:,d} render, "
+              f"+{c['collision_added']:,d} collision triangles, about {c['bytes_added']:,d} bytes)"
               + ("" if c["solid"] else " (it doesn't collide: a solid prop must be the ground there, or players fall through)"))
     if "chambers" in report:
         import json

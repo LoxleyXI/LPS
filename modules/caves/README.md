@@ -384,37 +384,45 @@ never collides. One cut mesh may hold several pieces; their union is the footpri
 |---|---|
 | `cut` | unset: the model's `cut` mesh cuts, if it has one. `false`: no cut. `true`: its `cut` mesh, which must be there. A name: that mesh (or node) of the file is the footprint, drawn or not, so a layer's own disc can be its cut (`"cut": "lava"`). |
 | `cut_margin` | yalms the footprint grows by (negative shrinks it). Default 0. |
+| `cut_detail` | yalms: how closely the hole's edge follows the outline (the longest edge of a floor triangle left across it). Default 0.3; a `cut_detail` in the zone's `generate` block sets it for every cut. Larger is cheaper (0.6 costs about half the extra triangles) and more ragged. |
 
-Every generated floor triangle (the `floor`, `shore` and `bed` surfaces and the floor overlay; never
-walls, wall feet, pillars or ceilings) whose centroid lies inside the footprint, as the placement
-puts it down (position, yaw, scale), and within 4 yalms of the floor height under the placement,
-goes from the drawn surfaces and from the collision. Floors at other levels (a dome's ceiling
-above, a pit below) stay. The placement is measured on the floor before anything is cut, so the
-prop stands where the floor was. The build says what each cut took:
+The generated floor (the `floor`, `shore` and `bed` surfaces and the floor overlay; never walls,
+wall feet, pillars or ceilings) within 4 yalms of the floor height under the placement goes, from the
+drawn surfaces and from the collision, where it lies inside the footprint as the placement puts it
+down (position, yaw, scale). The hole follows the outline to within `cut_detail`: a floor triangle
+the outline crosses is split in four at its edge midpoints, and again, until its longest edge is
+under `cut_detail`, then the pieces whose centre is inside go. Triangles wholly outside are kept
+as they are and ones wholly inside go whole. New corners are blended from the old ones (UVs,
+colours, normals), so the floor's texture runs on unbroken, and a split edge is split in every
+triangle that shares it (a neighbour splits in two or three), so there are no T-junctions to show
+cracks. Floors at other levels (a dome's ceiling above, a pit below) stay. The placement is measured
+on the floor before anything is cut, so the prop stands where the floor was. The build says what
+each cut took and what the finer edge cost over cutting whole triangles:
 
 ```
-floor cut: bowl.glb at [-180.0, 6.0]: 52 render and 26 collision floor triangles removed
+floor cut: bowl.glb at [-180.0, 6.0]: 1,514 render and 757 collision floor triangles removed after splitting 1,458 and 729 along the outline (+1,482 render, +741 collision triangles, about 59,106 bytes)
 ```
 
+The cost grows with the outline's length: about 25 drawn and 25 collision triangles a yalm of
+outline at 0.3 (a 5-yalm disc, about 59 KB of file, 13 KB of it ZoneDef), about half that at 0.6.
 (the render count includes the floor overlay, which is drawn over the floor triangle for triangle).
 A cut whose entry doesn't collide (every effect layer, a prop placed `"solid": false`) is flagged:
 nothing is under the player there unless a solid prop on the same spot gives the ground.
 
 ### Authoring a bowl
 
-- **The rim** at y = 0 (the placement's floor), level, from a little inside the cut's edge to well
-  past it. The cave's triangles are cut whole, so the hole's edge is as ragged as the floor's
-  triangles are big (about the voxel): at voxel 2.5 the triangles left round a 5-yalm disc reached
-  0.6 yalm inside it, and the ones taken out reached 1.25 yalms beyond it. Half a yalm past the cut
-  is enough only on fine voxels; the example's rim runs from 0.6 inside the cut to 1.5 past it.
-  The rim and the floor left round it overlap at about the same height, so a rim in a different
-  colour from the floor reads as a ring.
+- **The rim** at y = 0 (the placement's floor), level, from a little inside the cut's edge to
+  past it. The hole's edge follows the outline to within `cut_detail`, so the rim only needs to
+  overlap the cut by about `cut_detail` plus a little each way: 0.5 yalm inside and outside at the
+  default 0.3. The example's rim runs from 0.6 inside the cut to 1.5 past it. The rim and the floor
+  left round it overlap at about the same height, so a rim in a different colour from the floor
+  reads as a ring.
 - **The bowl** inside the rim: down to its bottom, sloping gently enough to walk (under about 45
   degrees), the bottom flat. The example: bottom at -0.8, 2.6 yalms across the flat, rising to the
   rim by 4.4.
 - **Collision:** a `collision` mesh (see "Authoring props") following the bowl, coarser (the example:
-  eight sides, 56 triangles), its rim reaching past every triangle the cut takes (the example's runs
-  to 7.5 yalms), or the player falls through the gap. With it the placement is solid by default.
+  eight sides, 56 triangles), its rim reaching past the cut by more than `cut_detail` (the
+  example's runs to 7.5 yalms round a 5-yalm cut), or the player falls through the gap. With it the placement is solid by default.
 - **The cut:** a disc (or any outline) just inside the bowl's rim, in the same file.
 - **Layers in the bowl:** an effects entry on the same spot, each layer with a negative `lift`: the
   example's molten base is at -0.75, its crust at -0.7, its glow at -0.65, just over the bowl's
