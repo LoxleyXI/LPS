@@ -35,8 +35,19 @@ def seg_dist(x, y, x0, y0, x1, y1):
 
 
 class Lobe:
-    def __init__(self, x, y, r, h):
+    """A dome: circle of radius r on the ground, or an ellipse (rx east-west, ry north-south; r is
+    then the larger, for the code that only needs a reach)."""
+
+    def __init__(self, x, y, r, h, rx=None, ry=None):
         self.x, self.y, self.r, self.h = x, y, r, h
+        self.rx, self.ry = rx or r, ry or r
+        self.round = self.rx == self.ry == r
+
+    def rho(self, x, y):
+        """Distance from the centre as a fraction of the radius that way."""
+        if self.round:
+            return np.hypot(x - self.x, y - self.y) / self.r
+        return np.hypot((x - self.x) / self.rx, (y - self.y) / self.ry)
 
 
 class Room:
@@ -75,7 +86,7 @@ class Room:
     def inside(self, x, y, frac=0.97):
         out = np.zeros(np.shape(x), dtype=bool)
         for lb in self.lobes:
-            out |= np.hypot(x - lb.x, y - lb.y) < frac * lb.r
+            out |= (np.hypot(x - lb.x, y - lb.y) < frac * lb.r) if lb.round else (lb.rho(x, y) < frac)
         return out
 
     def extent(self):
@@ -90,6 +101,10 @@ class Network:
         self.rng = rng = random.Random(c["seed"])
         n = c.get("rooms", 9)
         self.rooms, self.tunnels = [], []
+        if c.get("layout") == "chambers":            # sealed arenas listed by the zone file (chambers.py)
+            from .chambers import lay
+            lay(self, c["chambers"], rng)
+            return
 
         def lobes_for(kind, x, y, ang):
             """Lobes of a new room whose first lobe is at (x, y), growing away along ang."""
@@ -364,8 +379,8 @@ class Network:
             for lb in r.lobes:
                 cz = r.floor + 0.35 * lb.h
                 dz = np.maximum(z - cz, 0)                      # a dome above, straight walls below (pits fit)
-                e = (np.sqrt(((x - lb.x) / lb.r) ** 2 + ((y - lb.y) / lb.r) ** 2 + (dz / lb.h) ** 2) - 1) \
-                    * min(lb.r, lb.h)
+                e = (np.sqrt(((x - lb.x) / lb.rx) ** 2 + ((y - lb.y) / lb.ry) ** 2 + (dz / lb.h) ** 2) - 1) \
+                    * min(lb.r if lb.round else min(lb.rx, lb.ry), lb.h)
                 out.append((e, floor))
         for a, la, b, lb, rad in self.tunnels:
             ax, ay, bx, by = la.x, la.y, lb.x, lb.y
@@ -390,7 +405,10 @@ class Network:
             d = np.minimum(d, e) - h * h * SMOOTH / 4
         d = np.maximum(d, floor - z)                                   # flat floors
         if noise is not None:
-            d = d + noise * (0.12 + 0.88 * np.clip((z - floor) / 8.0, 0, 1))   # floors nearly flat
+            if self.c.get("layout") == "chambers":                     # arenas: flatter still
+                d = d + noise * (0.02 + 0.98 * np.clip((z - floor) / 8.0, 0, 1))
+            else:
+                d = d + noise * (0.12 + 0.88 * np.clip((z - floor) / 8.0, 0, 1))   # floors nearly flat
         for r in self.rooms:
             for px, py, pr in r.pillars:
                 d = np.maximum(d, pr - np.hypot(x - px, y - py))
@@ -413,7 +431,8 @@ class Network:
         """Roughly where the dome is above a point (the lobe it's in)."""
         best = None
         for lb in room.lobes:
-            rho = math.hypot(x - lb.x, y - lb.y) / lb.r
+            rho = math.hypot(x - lb.x, y - lb.y) / lb.r if lb.round else \
+                math.hypot((x - lb.x) / lb.rx, (y - lb.y) / lb.ry)
             if rho < 1:
                 z = room.floor + 0.35 * lb.h + lb.h * math.sqrt(1 - rho * rho)
                 best = z if best is None else max(best, z)

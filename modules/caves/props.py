@@ -79,6 +79,8 @@ def place(net, geometry, spec, kit, seed):
         solid = bool(rule.get("solid", False))
         where = rule["where"]
         for room in net.rooms:
+            if "rooms" in rule and room.i not in rule["rooms"]:    # a chamber's own kit
+                continue
             if where == "mouth":
                 for lb in room.lobes:
                     for mx, my in net.mouths(room, lb):

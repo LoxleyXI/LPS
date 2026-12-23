@@ -6,6 +6,9 @@
 
     python3 modules/caves/build.py --scan-kit 111 --out /tmp/beaucedine_draft.json
 
+A "chambers" layout (chambers.py) also writes <out>.chambers.json: each chamber's centre, floor,
+usable floor radius and a player entry point, in the cave frame and as server positions.
+
 --config takes a zones.json-style file and uses its first entry's "generate" block; --base is the
 DAT to build on (e.g. the zone as LPS already cloned and recoloured it), else the clone's own DAT.
 """
@@ -54,9 +57,27 @@ else:
     settings, clone = {"seed": args.seed, "rooms": args.rooms, "voxel": args.voxel}, args.clone
 if args.out:
     base = Path(args.base) if args.base else resolve(model_fid(clone), load_all(ffxi_dir()))
-    out = caves.generate_bytes(base.read_bytes(), settings)
+    report = {}
+    out = caves.generate_bytes(base.read_bytes(), settings, report=report)
     Path(args.out).write_bytes(out)
     print(f"{args.out}: {len(out)} bytes ({base.name} + generated cave, seed {settings.get('seed')})")
+    w = report["writer"]
+    cols, rows, cell = w["grid"]
+    print(f"budget: ZoneDef {w['zonedef_bytes']:,d} of {8 * 1024 * 1024:,d} bytes, collision cells "
+          f"{w['collision_groups']:,d} of 124,103 in a {cols} x {rows} grid ({cell:g}-yalm cells, "
+          f"+-{cols * cell / 2:g} x +-{rows * cell / 2:g} yalms), {w['render_triangles']:,d} render and "
+          f"{w['collision_triangles']:,d} collision triangles, {w['props']} props")
+    if "chambers" in report:
+        import json
+        side = Path(str(args.out) + ".chambers.json")
+        side.write_text(json.dumps({"chambers": report["chambers"], "warnings": report["warnings"]}, indent=1) + "\n")
+        for c in report["chambers"]:
+            e, sv = c["entry"], c["server"]["entry"]
+            print(f"  {c['name']}: centre {c['centre'][:2]}, floor {c['floor']}, usable radius "
+                  f"{c['usable_radius']}, entry {e['pos']} (server {sv['x']} {sv['y']} {sv['z']} rot {sv['rot']})")
+        for warning in report["warnings"]:
+            print(f"  warning: {warning}")
+        print(f"chambers -> {side}")
 if args.mobs:
     import json
     entry = json.loads(Path(args.config).read_text())["zones"][0]

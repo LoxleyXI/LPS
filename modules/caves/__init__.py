@@ -16,6 +16,9 @@ block names the kit and keeps only its own choices; see kits.py and README.md:
     "generate": {"kit": "beaucedine", "seed": 1336, "rooms": 6, "extent": 150,
                  "water": {"features": ["lake", "river", "moat"]}}
 
+"layout": "chambers" lists sealed arena caverns one by one instead (chambers.py), each with its own
+kit if wanted; the build then reports each chamber's centre, floor and entry point.
+
 Test builds (write only where you say, never into the game install):
     python3 modules/caves/build.py --clone 203 --seed 1336 --rooms 5 --out /tmp/410.DAT
 """
@@ -27,20 +30,63 @@ DEFAULT_TEXTURES = {"floor": "delyuka1", "wall": "delkabe1", "ceiling": "delceil
                     "shore": "delbase1"}
 
 
-def generate_bytes(base_dat: bytes, settings: dict) -> bytes:
-    """The base zone's DAT with its geometry replaced by the generated cave."""
+CAVE_KEYS = ("seed", "rooms", "voxel", "noise", "depth", "extent", "layout", "chambers")
+
+
+def geometry_for(settings):
+    """(resolved settings, per-chamber looks or None, mesh.build() geometry) for a generate block."""
     from . import mesh, kits
-    from zonekit import writer as ffxi_zone
-    settings = kits.resolve(settings)
-    cave = {k: settings[k] for k in ("seed", "rooms", "voxel", "noise", "depth", "extent") if k in settings}
+    raw, settings = settings, kits.resolve(settings)
+    cave = {k: settings[k] for k in CAVE_KEYS if k in settings}
+    styles = None
+    if settings.get("layout") == "chambers":
+        styles = kits.chamber_styles(settings, DEFAULT_TEXTURES, raw.get("kit"))
     geometry = mesh.build(cave, dict(DEFAULT_TEXTURES, **settings.get("textures", {})),
                           water=settings.get("water"), uv=settings.get("uv"),
-                          foot=settings.get("foot"), overlay=settings.get("overlay"))
-    if settings.get("textures_from"):                  # surfaces textured from another zone
-        geometry["extra_textures"] = zone_textures(settings["textures_from"])
-    if settings.get("props"):
-        add_props(geometry, settings["props"], settings.get("seed", 1))
-    return ffxi_zone.build_zone(base_dat, geometry, draw=settings.get("draw"), fog=settings.get("fog"))
+                          foot=settings.get("foot"), overlay=settings.get("overlay"), styles=styles)
+    return settings, styles, geometry
+
+
+def generate_bytes(base_dat: bytes, settings: dict, report=None) -> bytes:
+    """The base zone's DAT with its geometry replaced by the generated cave. report: a dict to fill
+    with the writer's figures (budget) and, for a chambers layout, each chamber's measurements and
+    any warnings (chambers.report, chambers.check_spacing)."""
+    from zonekit import writer as ffxi_zone
+    settings, styles, geometry = geometry_for(settings)
+    if styles is None:
+        if settings.get("textures_from"):              # surfaces textured from another zone
+            geometry["extra_textures"] = zone_textures(settings["textures_from"])
+        if settings.get("props"):
+            add_props(geometry, settings["props"], settings.get("seed", 1))
+    else:                                              # chambers: every look's textures, props per chamber
+        sources = []
+        for z in [settings.get("textures_from")] + [st["textures_from"] for st in styles]:
+            if z is not None and z not in sources:
+                sources.append(z)
+        extra = {}
+        for z in sources:
+            for name16, raw in zone_textures(z).items():
+                extra.setdefault(name16, raw)
+        if extra:
+            geometry["extra_textures"] = extra
+        by_zone = {}
+        for i, st in enumerate(styles):
+            if st["props"]:
+                by_zone.setdefault(st["props"]["from"], []).extend(dict(rule, rooms=[i])
+                                                                   for rule in st["props"]["rules"])
+        for z, rules in by_zone.items():
+            add_props(geometry, {"from": z, "rules": rules}, settings.get("seed", 1))
+    stats = {}
+    data = ffxi_zone.build_zone(base_dat, geometry, draw=settings.get("draw"), fog=settings.get("fog"),
+                                report=stats)
+    if report is not None:
+        report["writer"] = stats
+        if styles is not None:
+            from . import chambers
+            report["chambers"] = chambers.report(geometry["net"], settings["chambers"])
+            report["warnings"] = chambers.check_spacing(settings["chambers"], settings.get("draw")) + \
+                chambers.check_zone_lines(geometry["net"], stats.get("zone_lines", []))
+    return data
 
 
 def add_props(geometry, spec, seed):
@@ -51,6 +97,7 @@ def add_props(geometry, spec, seed):
     names = sorted({m for rule in spec["rules"] for m in rule["models"]})
     kit, textures = props.load_kit(src.read_bytes(), names)
     placements = props.place(geometry["net"], geometry, spec, kit, seed)
+    earlier = geometry.get("props")                    # props from another kit already placed
     col = geometry["collision"]
     solid = [props.world_triangles(kit, p) for p in placements if p["solid"]]
     solid = [t for t in solid if len(t)]
@@ -63,7 +110,13 @@ def add_props(geometry, spec, seed):
         n = np.cross(tw[:, 1] - tw[:, 0], tw[:, 2] - tw[:, 0])
         n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
         col["wall"] = np.concatenate([col["wall"], np.abs(n[:, 2]) < 0.5])
-    geometry["props"] = props.for_writer(kit, textures, placements)
+    block = props.for_writer(kit, textures, placements)
+    if earlier:
+        block = {"sections": earlier["sections"] + block["sections"],
+                 "textures": dict(block["textures"], **earlier["textures"]),
+                 "objects": earlier["objects"] + block["objects"]}
+        placements = geometry["prop_placements"] + placements
+    geometry["props"] = block
     geometry["prop_placements"] = placements
 
 
@@ -97,7 +150,7 @@ def build_mobs(entry, source_json, ffxi, overlay_root):
     """A zone entry's "mobs" block: spawns placed in the generated cave, the server SQL module, and the
     oversized / recoloured client models registered in the overlay. Returns a summary."""
     import os
-    from . import mesh, spawns
+    from . import spawns
     from xidat.paths import backups_dir
     from spawns import sql as server, models as mobmodels, names
     from . import kits
@@ -106,9 +159,7 @@ def build_mobs(entry, source_json, ffxi, overlay_root):
     types = spec["types"]
     for i, t in enumerate(types.values()):
         t["model_id"] = spec["models_from"] + i
-    cave = {k: gen[k] for k in ("seed", "rooms", "voxel", "noise", "depth", "extent") if k in gen}
-    geometry = mesh.build(cave, dict(DEFAULT_TEXTURES, **gen.get("textures", {})), water=gen.get("water"),
-                          uv=gen.get("uv"), foot=gen.get("foot"), overlay=gen.get("overlay"))
+    _, _, geometry = geometry_for(entry["generate"])
     placements = spawns.place(geometry["net"], spec["spawns"], types, gen.get("seed", 1))
     sql_path = Path(os.path.expanduser(spec["sql"]))
     n = server.write_sql(sql_path, entry["zone_id"], spec, placements, source_json)

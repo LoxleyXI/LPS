@@ -51,6 +51,56 @@ the build reads the player's own client files.
 | `surfaces.*` | kit | texture and repeat (yalms per repeat) per surface: `floor`, `wall`, `ceiling`, `shore`, `bed`, `foot`, `overlay`, `water`. |
 | `props` groups | kit | models, where, how many per lobe, scale, solid, sink. |
 | `mobs` | zone | types (pool to clone, model to clone + scale/recolour), spawns by room. See `server.py`, `spawns.py`. |
+| `layout`, `chambers` | zone | `"chambers"`: sealed arenas listed one by one instead of a grown network. See below. |
+
+## Chambers: sealed arenas in one zone
+
+`"layout": "chambers"` (`chambers.py`) builds one zone holding several separate caverns, listed by
+the zone file, with no tunnels and no openings: players are moved in and out by the server. Each is
+a single dome over a flat floor, for fights that need room to spread out and fixed spots.
+
+```json
+"generate": {"layout": "chambers", "seed": 7, "voxel": 2.5, "noise": 4, "draw": 150,
+  "chambers": [
+    {"name": "fire_1", "at": [-400, 200],  "radius": [45, 40], "height": 28, "kit": "<fire kit>"},
+    {"name": "ice_1",  "at": [-400, -200], "radius": [45, 40], "height": 28, "kit": "beaucedine",
+     "entry": 90, "props": {"rock": [1, 2]}}
+  ]}
+```
+
+| Chamber key | What |
+|---|---|
+| `name` | its name: the report's key, and a room name for `mobs` spawns (`"room": "fire_1"`). |
+| `at` | centre, x east and y north (the cave frame; the report gives server positions too). |
+| `radius` | half widths east-west and north-south (or one number for a circle). |
+| `height` | the dome's peak over the floor. Walls rise straight for about a quarter of it. |
+| `floor` | floor height (default 0). |
+| `kit` | its own look, from that kit alone. Also `textures`, `surfaces`, `uv`, `foot`, `overlay`, `textures_from`: without `kit` these change the generate block's look, which every chamber without its own shares. |
+| `props` | the kit's prop groups, as in a cave. None unless named (an arena floor stays clear). |
+| `entry` | compass degrees from the centre to the player's entry point: 0 east, 90 north (default 270, south). |
+| `spikes` | `[stalactites, stalagmites]` per 40 yalms of radius (default `[3, 2]`). Stalagmites stand against the wall; stalactites never hang lower than 12 yalms over the floor. |
+
+- **Floors** take a sixth of a cave's floor noise, so they stay within about half a yalm of level;
+  walls and dome keep the full noise.
+- **Spacing:** the client draws whatever is within the draw distance whether a wall is in the way or
+  not, so the rock between two chambers should exceed `draw`. The build warns when it doesn't (with no
+  `draw`, it wants 150 yalms). Keep `draw` just over the largest chamber's width; centres then need
+  about `draw + both radii + 20` between them. Lay the chambers round the origin: the collision grid
+  grows to the farthest geometry both ways.
+- **Textures:** every chamber's kit zone is read for textures, and the writer copies in the ones used.
+  Textures are matched by short name, so two kits whose zones share a short name for different
+  pictures need the full 16-character name.
+- **Water features** are cave lakes and rivers, which chambers don't have.
+- **The report** (`<out>.chambers.json`, also printed): per chamber its centre, floor height,
+  `usable_radius` (the largest circle round the centre that is level within a yalm and clear to head
+  height), `reach` (how far that floor runs in 8 compass directions), and `entry` (a spot 6 yalms
+  inside the floor's edge toward `entry`, facing the centre), each also as a server position with
+  rotation (`server`). It warns too about chambers too close and the base zone's zone lines inside a
+  chamber.
+
+Six chambers of 90 x 80 yalms (three of each look, 400 yalms apart in a 3 x 2 grid) on Dragon's
+Aery: ZoneDef 1.47 MB of 8 MiB, 2,760 collision cells of 124,103, a 240 x 140 grid (+-480 x +-280
+yalms), about 52,000 render triangles at voxel 2.5.
 
 ## What the generator decides (and why)
 

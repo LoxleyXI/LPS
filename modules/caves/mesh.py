@@ -18,7 +18,8 @@ SURFACES = ["floor", "wall", "wall", "ceiling", "bed", "shore", "foot", "foot", 
 # walls and wall feet: two flat uv projections each; pillars: wrapped around their axis
 
 
-def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=None, foot=None, overlay=None):
+def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=None, foot=None, overlay=None,
+          styles=None):
     """cave: the generator settings (seed, rooms, voxel, noise, depth, extent). textures: surface ->
     texture name. water: {"texture", "alpha", "features": ["lake", "river", "moat", "rim"]} fills
     those features' pits with a translucent surface at wading depth; the rest stay frozen sheets.
@@ -27,6 +28,9 @@ def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=Non
     how Beaucedine lays its cliff-foot texture (gar_ykk1, measured from its meshes).
     overlay: {"texture", "alpha", "scale", "seed"}: a translucent pass over the floors whose opacity follows
     smooth noise, so a repeating floor texture stops reading as a grid.
+    styles: one {"textures", "uv", "foot", "overlay"} per room, in room order, in place of the four
+    arguments: each room's surfaces take its own (chambers.py: a fire chamber beside an ice one).
+    Every triangle belongs to the room whose centre is nearest.
     Returns {"meshes": [...], "collision": {...}, "rooms": [...], "voxel": v}."""
     net = Network(cave)
     wet_kinds = set((water or {}).get("features", []))
@@ -130,12 +134,22 @@ def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=Non
         pillar_of[take], best[take] = k, off[take]
     mat = np.where(pillar_of >= 0, PILLAR, mat)
 
-    foot_h = (foot or {}).get("height", 7.7)
-    if foot and "foot" in textures:                        # the bottom of the walls: the cliff-foot strip
-        low_wall = cen[:, 2] - ground_at(cen) < foot_h
-        mat = np.where((mat == WALL_X) & low_wall, FOOT_X, mat)
-        mat = np.where((mat == WALL_Y) & low_wall, FOOT_Y, mat)
-        mat = np.where((mat == PILLAR) & low_wall, PILLAR_FOOT, mat)
+    if styles is None:
+        styles = [{"textures": textures, "uv": uv, "foot": foot, "overlay": overlay}]
+        style_of = np.zeros(len(tris), dtype=np.int64)
+    else:                                                  # the room each triangle belongs to
+        centres = np.array([[r.x, r.y] for r in net.rooms])
+        style_of = np.argmin(np.hypot(cen[:, None, 0] - centres[None, :, 0],
+                                      cen[:, None, 1] - centres[None, :, 1]), axis=1)
+
+    for k, st in enumerate(styles):
+        foot, textures = st.get("foot"), st["textures"]
+        foot_h = (foot or {}).get("height", 7.7)
+        if foot and "foot" in textures:                    # the bottom of the walls: the cliff-foot strip
+            low_wall = (cen[:, 2] - ground_at(cen) < foot_h) & (style_of == k)
+            mat = np.where((mat == WALL_X) & low_wall, FOOT_X, mat)
+            mat = np.where((mat == WALL_Y) & low_wall, FOOT_Y, mat)
+            mat = np.where((mat == PILLAR) & low_wall, PILLAR_FOOT, mat)
 
     def colours_at(q, m):
         shade = {FLOOR: 0.95, WALL_X: 0.9, WALL_Y: 0.9, CEILING: 0.6, BED: 1.0, SHORE: 0.95, FOOT_X: 0.92,
@@ -156,66 +170,71 @@ def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=Non
 
     meshes = []
     for m, surface in enumerate(SURFACES):
-        sel_mask = mat == m
-        if not sel_mask.any():
-            continue
-        scale = (uv or {}).get(surface, uv_scale)       # yalms per texture repeat, per surface
-        tri_v = tris[sel_mask]
-        if m in (FOOT_X, FOOT_Y, PILLAR_FOOT, PILLAR):
-            # own vertices per triangle, with "along" (the wall's run in repeats) worked out per triangle
-            P = verts[tri_v].astype(np.float64)
-            N = normals[tri_v].astype(np.float64)
-            if m in (PILLAR, PILLAR_FOOT):
-                ks = pillar_of[sel_mask]
-                circ = np.array([2 * np.pi * pillars[k][2] for k in ks])
-                reps = foot.get("repeat", 16.0) if m == PILLAR_FOOT else scale
-                count = np.maximum(1, np.round(circ / reps))
-                if m == PILLAR_FOOT:
-                    count = np.maximum(2, 2 * np.round(circ / reps / 2))   # even: the mirror closes
-                centre = np.array([pillars[k][:2] for k in ks])[:, None, :]
-                d2 = P[:, :, :2] - centre
-                turns = (np.arctan2(d2[..., 1], d2[..., 0]) / (2 * np.pi)) % 1.0
-                S = unwrap(turns) * count[:, None]
+        for k, st in enumerate(styles):                # one pass per room's look
+            textures, uv, foot = st["textures"], st.get("uv"), st.get("foot")
+            foot_h = (foot or {}).get("height", 7.7)
+            sel_mask = (mat == m) & (style_of == k)
+            if not sel_mask.any():
+                continue
+            scale = (uv or {}).get(surface, uv_scale)       # yalms per texture repeat, per surface
+            tri_v = tris[sel_mask]
+            if m in (FOOT_X, FOOT_Y, PILLAR_FOOT, PILLAR):
+                # own vertices per triangle, with "along" (the wall's run in repeats) worked out per triangle
+                P = verts[tri_v].astype(np.float64)
+                N = normals[tri_v].astype(np.float64)
+                if m in (PILLAR, PILLAR_FOOT):
+                    ks = pillar_of[sel_mask]
+                    circ = np.array([2 * np.pi * pillars[k][2] for k in ks])
+                    reps = foot.get("repeat", 16.0) if m == PILLAR_FOOT else scale
+                    count = np.maximum(1, np.round(circ / reps))
+                    if m == PILLAR_FOOT:
+                        count = np.maximum(2, 2 * np.round(circ / reps / 2))   # even: the mirror closes
+                    centre = np.array([pillars[k][:2] for k in ks])[:, None, :]
+                    d2 = P[:, :, :2] - centre
+                    turns = (np.arctan2(d2[..., 1], d2[..., 0]) / (2 * np.pi)) % 1.0
+                    S = unwrap(turns) * count[:, None]
+                else:
+                    S = (P[:, :, 1] if m == FOOT_X else P[:, :, 0]) / foot.get("repeat", 16.0)
+                if m == PILLAR:                                # the wall texture tiles: no cuts needed
+                    pos = P.reshape(-1, 3)
+                    tex_uv = np.stack([S.reshape(-1), pos[:, 2] / scale], 1)
+                    nrm = N.reshape(-1, 3)
+                else:
+                    # gar_ykk1 is an atlas: snow at both ends of v with rock between, and a separate strip in
+                    # the last eighth of u. The foot uses the rock-to-snow half (v 0.5 -> 1 at the ground) and
+                    # u inside [0, u_max), mirrored every other repeat: triangles are cut where a repeat ends,
+                    # so neighbours always agree and none reaches the strip.
+                    P, N, S = cut_at_integers(P, N, S)
+                    band = np.floor(S.min(1, keepdims=True) + 1e-9)
+                    frac = np.clip(S - band, 0, 1)
+                    umax = foot.get("u_max", 0.86)
+                    u = umax * np.where(band % 2 == 0, frac, 1 - frac)
+                    pos, nrm = P.reshape(-1, 3), N.reshape(-1, 3)
+                    up_h = np.abs(pos[:, 2] - ground_at(pos))          # below the ground (banks): mirror the rock
+                    v_top, v_ground = foot.get("v", (0.5, 1.0))           # the strip's part of the atlas
+                    tex_uv = np.stack([u.reshape(-1),
+                                       v_ground + (v_top - v_ground) * np.clip(up_h / foot_h, 0, 1)], 1)
+                nrm = nrm / (np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12)
+                local = np.arange(len(pos))
             else:
-                S = (P[:, :, 1] if m == FOOT_X else P[:, :, 0]) / foot.get("repeat", 16.0)
-            if m == PILLAR:                                # the wall texture tiles: no cuts needed
-                pos = P.reshape(-1, 3)
-                tex_uv = np.stack([S.reshape(-1), pos[:, 2] / scale], 1)
-                nrm = N.reshape(-1, 3)
-            else:
-                # gar_ykk1 is an atlas: snow at both ends of v with rock between, and a separate strip in
-                # the last eighth of u. The foot uses the rock-to-snow half (v 0.5 -> 1 at the ground) and
-                # u inside [0, u_max), mirrored every other repeat: triangles are cut where a repeat ends,
-                # so neighbours always agree and none reaches the strip.
-                P, N, S = cut_at_integers(P, N, S)
-                band = np.floor(S.min(1, keepdims=True) + 1e-9)
-                frac = np.clip(S - band, 0, 1)
-                umax = foot.get("u_max", 0.86)
-                u = umax * np.where(band % 2 == 0, frac, 1 - frac)
-                pos, nrm = P.reshape(-1, 3), N.reshape(-1, 3)
-                up_h = np.abs(pos[:, 2] - ground_at(pos))          # below the ground (banks): mirror the rock
-                v_top, v_ground = foot.get("v", (0.5, 1.0))           # the strip's part of the atlas
-                tex_uv = np.stack([u.reshape(-1),
-                                   v_ground + (v_top - v_ground) * np.clip(up_h / foot_h, 0, 1)], 1)
-            nrm = nrm / (np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12)
-            local = np.arange(len(pos))
-        else:
-            used, local = np.unique(tri_v, return_inverse=True)
-            pos, nrm = verts[used], normals[used]
-            if m == WALL_X:
-                tex_uv = pos[:, [1, 2]] / scale
-            elif m == WALL_Y:
-                tex_uv = pos[:, [0, 2]] / scale
-            else:
-                tex_uv = pos[:, [0, 1]] / scale
-        meshes.append({"surface": surface, "texture": textures[surface], "positions": pos.astype(np.float32),
-                       "normals": nrm.astype(np.float32), "uvs": tex_uv.astype(np.float32),
-                       "colours": colours_at(pos, m), "triangles": local.reshape(-1, 3).astype(np.int32)})
+                used, local = np.unique(tri_v, return_inverse=True)
+                pos, nrm = verts[used], normals[used]
+                if m == WALL_X:
+                    tex_uv = pos[:, [1, 2]] / scale
+                elif m == WALL_Y:
+                    tex_uv = pos[:, [0, 2]] / scale
+                else:
+                    tex_uv = pos[:, [0, 1]] / scale
+            meshes.append({"surface": surface, "style": k, "texture": textures[surface], "positions": pos.astype(np.float32),
+                           "normals": nrm.astype(np.float32), "uvs": tex_uv.astype(np.float32),
+                           "colours": colours_at(pos, m), "triangles": local.reshape(-1, 3).astype(np.int32)})
 
     if water:
         meshes += water_surfaces(net, water, uv_scale)
-    if overlay:
-        meshes += floor_overlay([m for m in meshes if m["surface"] == "floor"], overlay)
+    for k, st in enumerate(styles):
+        if st.get("overlay"):
+            meshes += floor_overlay([m for m in meshes if m["surface"] == "floor" and m.get("style") == k],
+                                    st["overlay"])
     wall = np.abs(n[:, 2]) < 0.5
     return {"meshes": meshes,
             "collision": {"positions": verts.astype(np.float32), "triangles": tris.astype(np.int32), "wall": wall},

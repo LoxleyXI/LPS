@@ -69,6 +69,46 @@ def resolve(settings):
     return out
 
 
+LOOK_KEYS = ("kit", "surfaces", "textures", "textures_from", "uv", "foot", "overlay", "props")
+
+
+def chamber_styles(settings, defaults, zone_kit=None):
+    """One look per chamber of a "chambers" layout, from the zone's resolved generate block (whose
+    look every chamber without its own shares). A chamber naming a kit starts from that kit alone
+    (nothing of the zone's look leaks in, e.g. its cliff foot); one giving only "textures", "uv" and
+    the like changes the zone's look in those keys. Props: only the groups a chamber names (from its
+    own kit, else the zone's, `zone_kit`).
+    Returns [{"textures", "uv", "foot", "overlay", "textures_from", "props"}] in chamber order."""
+    out = []
+    for ch in settings["chambers"]:
+        own = {k: ch[k] for k in LOOK_KEYS if k in ch}
+        if "kit" in own:
+            r = resolve(dict(own, props=own.get("props", [])))
+            base = {"textures": dict(defaults), "uv": None, "foot": None, "overlay": None, "textures_from": None}
+        else:
+            r = own
+            base = {"textures": dict(defaults, **settings.get("textures", {})), "uv": settings.get("uv"),
+                    "foot": settings.get("foot"), "overlay": settings.get("overlay"),
+                    "textures_from": settings.get("textures_from")}
+        style = dict(base)
+        style["textures"] = dict(base["textures"], **r.get("textures", {}))
+        if r.get("uv"):
+            style["uv"] = dict(base["uv"] or {}, **r["uv"])
+        for key in ("foot", "overlay", "textures_from"):
+            if key in r:
+                style[key] = r[key]
+        if "kit" in own:
+            style["props"] = r.get("props")
+        elif own.get("props"):
+            if not zone_kit:
+                raise ValueError(f"chamber {ch.get('name')}: props need a kit (the chamber's or the zone's)")
+            style["props"] = _props(load(zone_kit), own["props"])
+        else:
+            style["props"] = None
+        out.append(style)
+    return out
+
+
 def _props(kit, chosen):
     groups = kit.get("props", {})
     if isinstance(chosen, dict) and "rules" in chosen:
