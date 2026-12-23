@@ -30,6 +30,11 @@ import numpy as np
 
 from xidat.paths import ffxi_dir  # noqa: F401  (zonekit.writer.ffxi_dir, as before)
 
+try:
+    from . import lights as L
+except ImportError:                                # run as a script (python writer.py check ...)
+    import lights as L
+
 # ---------------------------------------------------------------------------------------------
 # sections
 # ---------------------------------------------------------------------------------------------
@@ -420,6 +425,7 @@ def resolve_texture(name, available):
 OBJ_SIZE, NODE_SIZE, XFORM_SIZE = 0x64, 0x80, 0xC0
 LOD = (10.0, 100.0, 1000.0)                 # every retail placement we looked at uses these
 OBJ_FLAGS = b"\x00\x00\x00\x01"             # the common retail value for terrain rock
+LIGHT_SPLIT_MIN = 8.0                       # yalms: tiles crowded with lights are cut no finer
 XFORM_MISC = 2                              # +0xA4 on retail placements that carry geometry
 TERRAIN_STONE = 5
 MAX_COLLISION_GROUPS = 124103               # collision grid cells in use: the most any retail zone has
@@ -582,6 +588,12 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
 
     keep_meshes: names (16 bytes) of the base zone's own meshes to keep, for placed objects that
     reuse them (outdoor.py lays the base zone's land tiles anew); the rest of its meshes go.
+
+    geometry["lights"]: point lights of our own (lights.py), [{"pos": (x, y, z) cave frame, "colour":
+    (r, g, b), "range": yalms, "theta": yalms (default the range), "fade": (near, far)}]. Each is a
+    generator in mode/ligh (the base zone's own stay) and an entry in the ZoneDef's light table, and
+    every object takes the four nearest that reach it. A tile more than four reach is cut in four,
+    and again, down to 8 yalms, so every vertex near a light can take it.
     """
     tables = tables or key_tables()
     sections = split_sections(bytes(base_dat))
@@ -627,8 +639,33 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
     all_pts = [ctw.reshape(-1, 3)] + [to_ffxi(m["positions"]) for m in meshes]
     lo = np.min([p.min(0) for p in all_pts], 0)
 
+    own_lights = []
+    for li in geometry.get("lights") or []:
+        own_lights.append({"pos": to_ffxi(np.array([li["pos"]], dtype=np.float64))[0], "colour": tuple(li["colour"]),
+                           "range": float(li["range"]), "theta": li.get("theta"),
+                           "fade": tuple(li.get("fade") or L.DEFAULT_FADE)})
+    light_xzr = [(li["pos"][0], li["pos"][2], li["range"]) for li in own_lights]
+    crowd = {}
+
+    def crowded(key, origin, size):
+        if key not in crowd:
+            crowd[key] = L.crowded(origin, size, light_xzr) > L.PER_OBJECT and size / 2 >= LIGHT_SPLIT_MIN
+        return crowd[key]
+
     def tile_of(xz):
-        return [tuple(k) for k in np.floor((xz - lo[[0, 2]]) / tile).astype(np.int64)]
+        keys = [tuple(k) for k in np.floor((xz - lo[[0, 2]]) / tile).astype(np.int64)]
+        if not light_xzr:
+            return keys
+        # a tile more than four lights reach is cut in four (and again): an object takes four
+        for n, (k, p) in enumerate(zip(keys, xz)):
+            origin, size, key = lo[[0, 2]] + np.array(k) * tile, tile, k
+            while crowded(key, origin, size):
+                size /= 2
+                q = (int(p[0] >= origin[0] + size), int(p[1] >= origin[1] + size))
+                origin = origin + np.array(q) * size
+                key = key + (q,)
+            keys[n] = key
+        return keys
 
     tiles = {}
 
@@ -711,6 +748,25 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
                         "rot": po["rot"], "scale": po["scale"], "lod": po.get("lod")})
     stats["props"] = len(prop_block.get("objects", []))
     stats["objects"] = len(objects)
+
+    # point lights of our own: generators for mode/ligh, the table, each object's four
+    light_sections, light_table = [], None
+    if own_lights:
+        taken = {s.name for s in sections} | {m[:4] for m in mesh_sections} | {
+            bytes(r[:4]) for r in prop_block.get("sections", []) + list(prop_block.get("textures", {}).values())}
+        ids = L.fresh_ids(len(own_lights), taken)
+        base_table = bytes(base_zd[base["lights"]:base["coll"]]) if base["lights"] and base["coll"] > base["lights"] else b""
+        light_table, index = L.table(base_table, ids)
+        for i4, li in zip(ids, own_lights):
+            li["id"] = i4
+            light_sections.append(section_bytes(i4, 0x05, L.generator_body(li["pos"], li["colour"], li["range"],
+                                                                             li["theta"], li["fade"])))
+        refs, lit, dropped = L.assign(objects, own_lights, index)
+        for o, r in zip(objects, refs):
+            o["lights"] = r
+        stats["lights"] = {"written": len(own_lights), "objects_lit": lit, "objects": len(objects),
+                           "dropped": dropped, "split_tiles": len({k[:2] for k in tiles if len(k) > 2}),
+                           "table_used": max(index.values()), "folder": b"/".join(mode_path[1:] + (L.FOLDER,)).decode()}
     stats["render_triangles"] = sum(len(m["triangles"]) for m in meshes)
     stats["collision_triangles"] = sum(len(c["quads"]) for o in objects for c in o["col"])
     stats["collision_meshes"] = sum(len(o["col"]) for o in objects)
@@ -729,7 +785,7 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
     # --- the new ZoneDef --------------------------------------------------------------------
     far = max(float(draw or 0), 1000.0)                     # one detail level: keep it all past the draw
     lod = (LOD[0], far * 5, far * 5) if draw else LOD
-    zd_body = _zonedef_body(base, base_zd, objects, stats, lod)
+    zd_body = _zonedef_body(base, base_zd, objects, stats, lod, light_table=light_table)
     zonedef_encrypt(zd_body, tables)
     zd_section = section_bytes(sections[zd_idx].name, T_ZONEDEF, zd_body)
 
@@ -744,6 +800,7 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
     out = []
     drop_depth = None
     stack = []
+    lights_in = not light_sections                   # our lights written (into the base's mode/ligh)
     for i, s in enumerate(sections):
         if drop_depth is not None:
             if s.kind == T_DIR:
@@ -765,6 +822,9 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
             out.append(s.raw)
             continue
         if s.kind == T_END:
+            if light_sections and tuple(stack) == mode_path + (L.FOLDER,):
+                out.extend(light_sections)
+                lights_in = True
             if tuple(stack) == mode_path:
                 out.extend(copies)
                 # present = really in the base zone or already copied (textures merely available
@@ -776,6 +836,9 @@ def build_zone(base_dat, geometry, tile=64.0, drop_dirs=(b"effe",), double_sided
                         have.add(name16)
                 out.extend(mesh_sections)
                 out.extend(prop_block.get("sections", []))
+                if not lights_in:                        # the base zone has no mode/ligh: ours
+                    out.extend([L.dir_section(), *light_sections, section_bytes(b"end\0", T_END, b"")])
+                    lights_in = True
             stack.pop()
             out.append(s.raw)
             continue
@@ -850,8 +913,9 @@ def _move_zone_lines(raw, moves):
     return bytes(raw)
 
 
-def _zonedef_body(base, base_zd, objects, stats, lod=LOD):
-    """Serialize header, objects, one culling table, quadtree, point lights and collision."""
+def _zonedef_body(base, base_zd, objects, stats, lod=LOD, light_table=None):
+    """Serialize header, objects, one culling table, quadtree, point lights and collision.
+    light_table: the point light table to write (lights.table) in place of the base zone's."""
     n = len(objects)
     zbx, zbz, bw, bl = base["blocks"]
     if FIT_GRID:
@@ -936,6 +1000,8 @@ def _zonedef_body(base, base_zd, objects, stats, lod=LOD):
             leaf_ref[i] = p
             p += 4 * len(members)
     lights = bytes(base_zd[base["lights"]:base["coll"]]) if base["lights"] and base["coll"] > base["lights"] else b""
+    if light_table is not None:
+        lights = light_table
     lights_off = p
     coll_off = lights_off + len(lights)
     stats["tree_nodes"] = len(nodes)
@@ -950,6 +1016,8 @@ def _zonedef_body(base, base_zd, objects, stats, lod=LOD):
         struct.pack_into("<3f", r, 0x38, *(o.get("lod") or lod))
         r[0x44:0x48] = OBJ_FLAGS
         struct.pack_into("<I", r, 0x48, table_link)
+        if "lights" in o:                         # up to four point lights, 1-based in the light table
+            struct.pack_into("<4I", r, 0x54, *o["lights"])
         objs += r
     # one culling table holding every object: visible from any camera floor
     cull = struct.pack("<II", 1, n) + struct.pack(f"<{n}I", *range(n))

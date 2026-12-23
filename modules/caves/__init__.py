@@ -24,7 +24,8 @@ put by hand ("place"), and image files as surface textures. See README.md ("Prop
 "effects" places effect layers (effect_layers.py): glTF meshes drawn by the zone's particle system,
 their textures scrolling, as retail animates lava and water (README.md, "Effect layers").
 A placed prop or effect layer whose glTF has a `cut` mesh takes the generated floor out under it, so
-it can sit sunk into the ground (cuts.py; README.md, "Floor cuts").
+it can sit sunk into the ground (cuts.py; README.md, "Floor cuts"). "lights", and a "light" on a
+placed prop or effect layer, put point lights in (lights.py; README.md, "Point lights").
 
 Test builds (write only where you say, never into the game install):
     python3 modules/caves/build.py --clone 203 --seed 1336 --rooms 5 --out /tmp/410.DAT
@@ -129,6 +130,11 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
         effect_layers.check(fx_items)
         fx_kit = effect_layers.kit(fx_items)
         fx_places = effect_layers.placements(geometry["net"], geometry, fx_items, fx_kit)
+    if settings.get("lights") or any(it.get("light") for it in listed + fx_items):
+        from . import lights
+        lights.check(settings)
+        geometry["lights"] = lights.resolve(geometry["net"], geometry, settings,
+                                            {"place": hand, "effects": fx_places})
     geometry["collision"].pop("_cells", None)
     # floor cuts: measured on the whole floor above, then the floor under each footprint goes
     cut_list = []
@@ -154,6 +160,9 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
             report.setdefault("own", {})["effects"] = fx_report
     if report is not None:
         report["writer"] = stats
+        if geometry.get("lights"):
+            report.setdefault("own", {})["lights"] = [
+                {k: v for k, v in li.items() if k != "id"} for li in geometry["lights"]]
         stats["file_bytes"] = len(data)
         if styles is not None:
             from . import chambers

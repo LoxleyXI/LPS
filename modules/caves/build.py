@@ -83,6 +83,11 @@ if args.out:
         print(f"effect layers: {e['generators']} generators for {e['placements']} placements (effe/{e['folder']}, "
               f"{e['generator_bytes']:,d} bytes), {e['meshes']} meshes ({e['mesh_bytes']:,d} bytes), "
               f"{e['textures']} textures ({e['texture_bytes']:,d} bytes); file {w['file_bytes']:,d} bytes")
+    if "lights" in w:
+        li = w["lights"]
+        print(f"point lights: {li['written']} written ({li['folder']}, light table {li['table_used']} of 256), "
+              f"{li['objects_lit']} of {li['objects']} objects lit, {li['split_tiles']} tiles cut finer for them"
+              + (f", {li['dropped']} object x light pairs past the four an object takes" if li["dropped"] else ""))
     for c in o.get("cuts", []):
         print(f"floor cut: {Path(c['model']).name} at {c['at'][:2]}: {c['render']:,d} render and "
               f"{c['collision']:,d} collision floor triangles removed after splitting {c['render_split']:,d} and "
