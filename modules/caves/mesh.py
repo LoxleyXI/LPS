@@ -147,6 +147,11 @@ def build(cave, textures, uv_scale=8.0, max_triangles=400000, water=None, uv=Non
         foot_h = (foot or {}).get("height", 7.7)
         if foot and "foot" in textures:                    # the bottom of the walls: the cliff-foot strip
             low_wall = (cen[:, 2] - ground_at(cen) < foot_h) & (style_of == k)
+            # Faces where a flat floor meets the wall are steep in themselves but count as floor by
+            # the smoothed slope (the floor's normals pull theirs up): floor-textured teeth up the
+            # wall foot. With a foot strip they take the strip, whose bottom is the floor material.
+            steep = np.isin(mat, (FLOOR, SHORE)) & (n[:, 2] < 0.5) & low_wall
+            mat = np.where(steep, np.where(np.abs(n[:, 0]) > np.abs(n[:, 1]), FOOT_X, FOOT_Y), mat)
             mat = np.where((mat == WALL_X) & low_wall, FOOT_X, mat)
             mat = np.where((mat == WALL_Y) & low_wall, FOOT_Y, mat)
             mat = np.where((mat == PILLAR) & low_wall, PILLAR_FOOT, mat)
