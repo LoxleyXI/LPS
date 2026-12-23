@@ -54,6 +54,37 @@ if args.client:
     manifest = {"zone_id": None, "name": None, "clone": None, "files": {}, "mobs": {}}
 path = Path(args.zone) if Path(args.zone).exists() else HERE / args.zone
 entry = json.loads(path.read_text())["zones"][0]
+if "generate" in entry and "outdoor" not in entry:
+    # a cave zone file (caves/build.py --config): built here too, so one command builds every
+    # zone file; its layout is where the chambers fell (the server's places are made against it)
+    import hashlib
+    from xidat.ftable import load_all, resolve
+    from xidat.zone_files import model_fid
+    from zonekit import budget
+    source = entry["clone"]
+    report = {}
+    out = caves.generate_bytes(resolve(model_fid(source), load_all(ffxi_dir())).read_bytes(),
+                               entry["generate"], report=report, root=path.resolve().parent)
+    print(f"{entry['name']}: generated cave on zone {source}'s files")
+    print("budget: " + budget.line(out))
+    if args.check:
+        sys.exit(0)
+    if args.install:
+        sys.exit("cave zones install with modules/caves/build.py and zonekit.install")
+    if args.out:
+        Path(args.out).write_bytes(out)
+        print(f"{args.out}: {len(out)} bytes")
+    if args.client:
+        (client / "zone.DAT").write_bytes(out)
+        layout = [{"name": c["name"], "centre": c["centre"], "floor": c["floor"], "entry": c["server"]["entry"]}
+                  for c in report.get("chambers", [])]
+        manifest.update(zone_id=entry["zone_id"], name=entry["name"], clone=source,
+                        layout=hashlib.sha256(json.dumps(layout, sort_keys=True, default=repr).encode()).hexdigest()[:16])
+        manifest["files"]["model"] = "zone.DAT"
+        (client / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        print(f"layout: {manifest['layout']}")
+        print(f"client files: {client}")
+    sys.exit(0)
 spec = entry["outdoor"]
 if "scene" in spec:                                  # a piece of a real zone kept in place (scene.py)
     from outdoors import scene
