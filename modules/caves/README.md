@@ -56,6 +56,7 @@ the build reads the player's own client files.
 | `mobs` | zone | types (pool to clone, model to clone + scale/recolour), spawns by room. See `server.py`, `spawns.py`. |
 | `light` | zone | the light colours in every time of day's environment: `{"model_ambient": "#969498", "terrain_ambient": "#7d787e"}` (also `model_sun`, `terrain_sun`). `model` lights props, `terrain` the ground. Raise the ambients when walls and props read as silhouettes: a low ambient leaves every face turned from the light near black. |
 | `layout`, `chambers` | zone | `"chambers"`: sealed arenas listed one by one instead of a grown network. See below. |
+| `lights` | zone | point lights: coloured lights that light the floor, walls and props near them. Also `light` on a `place` or `effects` entry. See "Point lights". |
 
 ## Chambers: sealed arenas in one zone
 
@@ -427,6 +428,59 @@ nothing is under the player there unless a solid prop on the same spot gives the
 - **Layers in the bowl:** an effects entry on the same spot, each layer with a negative `lift`: the
   example's molten base is at -0.75, its crust at -0.7, its glow at -0.65, just over the bowl's
   bottom at -0.8. The layer's disc may be wider than the bowl's bottom; the slope hides its edge.
+
+## Point lights (lava glow, lamps)
+
+A coloured light that lights the zone's own meshes near it, as retail lights its lava, braziers and
+lamps: the floor and walls round a lava trench turn red-orange, fading with distance. `lights.py`
+puts them down from the zone file; `zonekit/lights.py` writes them.
+
+How the client does it: a light is a particle generator (0x05) in the zone's `mode/ligh` folder that
+starts with the zone, sits at a world position and links a point light (setup link type 0x47)
+instead of a mesh, with a colour (op 0x16) and a range and strength (op 0x58). The ZoneDef has a
+table of 256 light ids, and each placed object names up to four of them; only those light its mesh,
+per vertex: colour x 2 x `intensity` / distance squared, nothing past the range. Characters take the
+nearest lights round them by themselves. The base zone's own lights stay (its table entries first,
+ours after), so nothing it lit changes.
+
+### In the zone file
+
+```json
+"lights": [{"chamber": "fire_1", "at": [0, -20], "height": 2, "colour": [255, 60, 0], "range": 10}],
+"effects": [{"model": "lava/crack.glb", "chamber": "fire_1", "at": [17, 22], ...,
+             "light": {"colour": [255, 60, 0], "range": 8, "height": 1}}]
+```
+
+`lights` in the `generate` block puts lights anywhere; a `light` on a `place` or `effects` entry puts
+one over that entry's spot (a list for several, each with an `offset`), so every lava trench gets
+its glow without measuring it again. `examples/effects/effects_zone.json` lights its first pool.
+
+| Key | What |
+|---|---|
+| `colour` | `[r, g, b]` bytes. Retail lava is pure red (`[255, 0, 0]`) or dark orange (`[100, 20, 0]`): a light adds to the vertex's own colour, so it needs less than it seems. |
+| `range` | yalms: nothing past it is lit. Retail lava and lamps use 3 to 15, a whole hall 40 to 80. Default none: it must be given. |
+| `intensity` | how bright it is near the light: brightness at d yalms is about `intensity / d^2` (full at d^2 = `intensity`). Default the range, as most retail lights (the rest a little under it). |
+| `height` | yalms over the floor under it (the floor before any floor cut, so a light over a sunk trench stands over the ground it was cut from). Default 1. |
+| `fade` | `[near, far]` yalms from the camera: it fades out between them and is off past far, as every retail light does (a lava zone uses `[24, 40]`). Default `[60, 80]`. |
+| `chamber`, `at` | (in `lights`) where, as for `place`: east and north, from the chamber's centre when one is named. |
+| `offset` | (on an entry's `light`) `[east, north]` yalms from the entry's spot. Default `[0, 0]`. |
+
+The build reports them:
+
+```
+point lights: 15 written (mode/ligh, light table 19 of 256), 43 of 204 objects lit, 0 tiles cut finer for them
+```
+
+- **Four per object.** An object takes the four nearest lights whose range reaches its box. The
+  generated cave is laid in 64-yalm tiles (one object each), so a tile more than four lights reach
+  is cut in four, and again, down to 8 yalms; lights still crowding past that (five or more within
+  one 8-yalm square's reach) are left off the farther objects, and the report says how many
+  object x light pairs that cost. Placed props are objects of their own and take theirs the same way.
+- **Effect layers are unlit** (they draw their own glow), so a light over lava lights the rock round
+  it, not the lava.
+- **The table holds 256** lights in all, the base zone's included.
+- **Budget:** each light is a 304-byte generator; the table is the base zone's size whatever is in
+  it, so lights cost the ZoneDef nothing unless tiles are cut finer for them.
 
 ## What the scanner measures
 

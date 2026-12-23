@@ -40,7 +40,7 @@ MAX_TRIANGLES = 20000             # per layer mesh
 MAX_TEXTURE = 256                 # retail effect textures are 64 to 256 a side
 LAYER_STEP = 0.1                  # layer n sits LAYER_STEP x (n + 1) over its spot by default, as retail stacks them
 ITEM_KEYS = {"model", "mesh", "chamber", "at", "yaw", "scale", "lift", "sink", "fade", "cull", "layers",
-             "cut", "cut_margin", "cut_detail"}
+             "cut", "cut_margin", "cut_detail", "light"}
 LAYER_KEYS = {"texture", "blend", "tint", "scroll", "lift", "fade", "bias", "depth_write"}
 
 

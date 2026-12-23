@@ -16,6 +16,7 @@
     ],
     "effects": [
      {"model": "pool.glb", "mesh": "lava", "chamber": "pool", "at": [0, 0], "yaw": 30, "scale": 1.5,
+      "light": {"colour": [255, 60, 0], "range": 8},
       "layers": [
        {"texture": "molten.png", "blend": "alpha",    "tint": [255, 140, 60, 128], "scroll": [0.0004, 0.0]},
        {"texture": "crust.png",  "blend": "alpha",    "tint": [128, 128, 128, 128], "scroll": [0.0, 0.0008]},
