@@ -167,13 +167,15 @@ def _alpha_curve(name, peak=0.45, hold=0.35):
     return curve_section(name, [(0, 0), (0.08, peak), (hold, peak * 0.8), (0.75, peak * 0.3), (1.0, 0.0)])
 
 
-def _common_tail(scale, growth, colour, curve, drag=0.97, rise=0.0, decel=-0.0004):
+def _common_tail(scale, growth, colour, curve, drag=0.97, rise=0.0, decel=-0.0004, blend='add'):
     s2 = [op(0x0A, f(0, 0, math.pi)),
           op(0x0F, f(scale, scale, 1)),
           op(0x11, f(scale * 0.4)),
           op(0x12, f(growth, growth, 0), SLOT_SCALE),
           op(0x16, bytes(colour)),
           op(0x2D, struct.pack('<I', 0) + tag(curve) + bytes(4), SLOT_ALPHA)]
+    if blend == 'alpha':        # opacity, not added light: reads in daylight (retail breath puffs)
+        s2.insert(4, op(0x1E, bytes([0x44, 0, 0, 0])))
     s3 = [op(0x0E),
           op(0x02, slot=SLOT_POS),
           op(0x03, f(0, -rise, 0), SLOT_POS),
@@ -184,32 +186,34 @@ def _common_tail(scale, growth, colour, curve, drag=0.97, rise=0.0, decel=-0.000
     return s2, s3
 
 
-def breath(prefix, colour, mesh, speed=0.16, scale=0.08, growth=0.04, life=45, rise=0.0012,
-           every=3, mouth=23):
+def breath(prefix, colour, mesh, speed=0.11, scale=0.05, growth=0.012, life=40, rise=0.0008,
+           every=3, mouth=23, peak=0.28, blend='add'):
     """A stream from the mouth (attach slot `mouth`, MAGIC0 by default) straight ahead: puffs
     that grow, drift up and fade. Returns (generators, curves)."""
     curve = f'{prefix}a0'
-    s2, s3 = _common_tail(scale, growth, colour, curve, drag=0.993, rise=rise, decel=-0.0006)
+    s2, s3 = _common_tail(scale, growth, colour, curve, drag=0.993, rise=rise, decel=-0.0006, blend=blend)
     s2 = [setup(mesh, life, 8), op(0x02, f(speed, 0, 0), SLOT_POS),
           op(0x03, f(0.006, 0.02, 0.022), SLOT_POS), op(0x07, f(0, 0.05, 1, 1, 1, 0, 0))] + s2
     s1 = [op(0x11, struct.pack('<I', 0x3FD))]
-    g = generator(f'{prefix}00', (1, mouth, 48), [s1, s2, s3, []], every=every)
-    return [g], [_alpha_curve(curve, 0.5, 0.4)]
+    # retail breaths don't scale with the creature: a size-scaled stream came out metres wide
+    g = generator(f'{prefix}00', (1, mouth, 48), [s1, s2, s3, []], every=every, size_scale=False)
+    return [g], [_alpha_curve(curve, peak, 0.4)]
 
 
-def burst(prefix, colour, mesh, count=10, speed=0.04, scale=0.12, growth=0.006, life=40, on='target'):
+def burst(prefix, colour, mesh, count=10, speed=0.03, scale=0.08, growth=0.003, life=36, on='target', peak=0.4,
+          blend='add'):
     """A radial burst on the target's body (or the caster's): `count` particles flung out once."""
     curve = f'{prefix}a1'
-    s2, s3 = _common_tail(scale, growth, colour, curve)
+    s2, s3 = _common_tail(scale, growth, colour, curve, blend=blend)
     s2 = [setup(mesh, life, 10, stay=True), op(0x02, f(0, 0, 0), SLOT_POS),
           op(0x1F, f(0, 0.1, 1, 1, 1, -math.pi / 2, math.pi / 2, 0, 0.6) + struct.pack('<II', 1, count - 1)),
           op(0x08, f(speed), SLOT_POS)] + s2
     attach = (2, 0, 21) if on == 'target' else (1, 21, 48)
     g = generator(f'{prefix}01', attach, [[], s2, s3, []], every=60, count=count)
-    return [g], [_alpha_curve(curve, 0.55, 0.3)]
+    return [g], [_alpha_curve(curve, peak, 0.3)]
 
 
-def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34):
+def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34, peak=0.6, blend='add'):
     """A flat ring spreading out on the ground under the caster (a slam, a stamp)."""
     curve = f'{prefix}a2'
     s2 = [setup(mesh, life, 0, base=(0, -0.05, 0), billboard=0, stay=True),
@@ -220,18 +224,18 @@ def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34):
           op(0x2D, struct.pack('<I', 0) + tag(curve) + bytes(4), SLOT_ALPHA)]
     s3 = [op(0x0E), op(0x08, slot=SLOT_SCALE), op(0x1B, slot=SLOT_ALPHA)]
     g = generator(f'{prefix}02', (1, 0, 48), [[], s2, s3, []], every=60, count=1)
-    return [g], [_alpha_curve(curve, 0.6, 0.2)]
+    return [g], [_alpha_curve(curve, peak, 0.2)]
 
 
-def aura(prefix, colour, mesh, scale=0.14, life=30, spread=0.6, every=2):
+def aura(prefix, colour, mesh, scale=0.14, life=30, spread=0.6, every=2, blend='add', peak=0.4):
     """A short-lived haze rising round the caster's body (a roar, a charge)."""
     curve = f'{prefix}a3'
-    s2, s3 = _common_tail(scale, 0.004, colour, curve, drag=0.99, rise=0.0006)
+    s2, s3 = _common_tail(scale, 0.004, colour, curve, drag=0.99, rise=0.0006, blend=blend)
     s2 = [setup(mesh, life, 8, stay=False), op(0x02, f(0, -0.012, 0), SLOT_POS),
           op(0x07, f(spread * 0.3, spread, 1, 1, 1, 0, 0))] + s2
     s1 = [op(0x11, struct.pack('<I', 0x3FD))]
     g = generator(f'{prefix}03', (1, 21, 48), [s1, s2, s3, []], every=every)
-    return [g], [_alpha_curve(curve, 0.4, 0.5)]
+    return [g], [_alpha_curve(curve, peak, 0.5)]
 
 
 KINDS = {'breath': breath, 'burst': burst, 'ring': ground_ring, 'aura': aura}
