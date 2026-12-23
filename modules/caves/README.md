@@ -52,6 +52,7 @@ the build reads the player's own client files.
 | `props` groups | kit | models, where, how many per lobe, scale, solid, sink. glTF props of our own: see below. |
 | `place` | zone | props put by hand (glTF files), by chamber or cave position. See "Props of our own". |
 | `mobs` | zone | types (pool to clone, model to clone + scale/recolour), spawns by room. See `server.py`, `spawns.py`. |
+| `light` | zone | the light colours in every time of day's environment: `{"model_ambient": "#969498", "terrain_ambient": "#7d787e"}` (also `model_sun`, `terrain_sun`). `model` lights props, `terrain` the ground. Raise the ambients when walls and props read as silhouettes: a low ambient leaves every face turned from the light near black. |
 | `layout`, `chambers` | zone | `"chambers"`: sealed arenas listed one by one instead of a grown network. See below. |
 
 ## Chambers: sealed arenas in one zone

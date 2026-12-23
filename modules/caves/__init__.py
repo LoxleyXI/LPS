@@ -128,6 +128,8 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
     stats = {}
     data = ffxi_zone.build_zone(base_dat, geometry, draw=settings.get("draw"), fog=settings.get("fog"),
                                 report=stats)
+    if settings.get("light"):
+        data = set_light(data, settings["light"])
     if report is not None:
         report["writer"] = stats
         if styles is not None:
@@ -236,3 +238,26 @@ def build_mobs(entry, source_json, ffxi, overlay_root):
                          {i: types[p["type"]]["name"] for i, p in enumerate(placements, 1)},
                          backups_dir())
     return {"spawns": n, "sql": str(sql_path), "models": models, "names": str(listed)}
+
+
+LIGHT_OFFSETS = {"model_sun": 0x0C, "model_ambient": 0x14, "terrain_sun": 0x2C, "terrain_ambient": 0x34}
+
+
+def set_light(data, light):
+    """Set the zone's light colours in every environment section (one per time of day):
+    {"model_ambient": "#969498", "terrain_ambient": "#7d787e", ...}. "model" lights props and
+    characters, "terrain" the generated ground. A low ambient leaves every face turned from the
+    light near black: a cave whose walls and props read as silhouettes needs it raised."""
+    from zones import parse_sections, SECTION_TYPE_ENVIRONMENT
+    out = bytearray(data)
+    for s in parse_sections(bytes(out)):
+        if s.type_code != SECTION_TYPE_ENVIRONMENT:
+            continue
+        for key, colour in light.items():
+            if key not in LIGHT_OFFSETS:
+                raise ValueError(f"light: unknown key {key!r} (one of {', '.join(LIGHT_OFFSETS)})")
+            h = colour.lstrip("#")
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            o = s.data_start + LIGHT_OFFSETS[key]
+            out[o:o + 3] = bytes((b, g, r))
+    return bytes(out)
