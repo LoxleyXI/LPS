@@ -68,8 +68,8 @@ if args.out:
           f"{w['collision_groups']:,d} of 124,103 in a {cols} x {rows} grid ({cell:g}-yalm cells, "
           f"+-{cols * cell / 2:g} x +-{rows * cell / 2:g} yalms), {w['render_triangles']:,d} render and "
           f"{w['collision_triangles']:,d} collision triangles, {w['props']} props")
-    if "own" in report:
-        o = report["own"]
+    o = report.get("own", {})
+    if "props" in o:
         print(f"own files: {o['texture_bytes']:,d} bytes of textures ({len(o['props'])} glTF props, "
               f"{len(o['images'])} surface images)")
         for path, p in o["props"].items():
@@ -78,6 +78,11 @@ if args.out:
                   f"textures {p['texture_bytes']:,d} bytes, mesh {p['mesh_bytes']:,d} bytes")
         for path, n in o["images"].items():
             print(f"  {Path(path).name}: surface texture, {n:,d} bytes")
+    if "effects" in o:
+        e = o["effects"]
+        print(f"effect layers: {e['generators']} generators for {e['placements']} placements (effe/{e['folder']}, "
+              f"{e['generator_bytes']:,d} bytes), {e['meshes']} meshes ({e['mesh_bytes']:,d} bytes), "
+              f"{e['textures']} textures ({e['texture_bytes']:,d} bytes); file {w['file_bytes']:,d} bytes")
     if "chambers" in report:
         import json
         side = Path(str(args.out) + ".chambers.json")

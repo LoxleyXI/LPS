@@ -315,6 +315,43 @@ def _span(kinds, names, parents, name, parent):
     return None
 
 
+def dir_section(name, flags=0x20):
+    """A directory (0x01) section: retail's effect folders carry 0x20 at body +3."""
+    body = bytearray(16)
+    body[3] = flags
+    return fz.section_bytes(name.encode("ascii") if isinstance(name, str) else name, fz.T_DIR, bytes(body))
+
+
+END_SECTION = fz.section_bytes(b"end\0", fz.T_END, b"")
+
+
+def add_own(out, resources=(), folders=()):
+    """Sections of our own into the zone's effects folder (effe, directly under the root), made when
+    the zone has none (a generated zone's writer drops the base zone's), after mode as retail lays
+    it: resources (raw meshes and textures) at its top, folders [(4-character name, [raw sections])]
+    as folders inside it (the generators). Returns bytes."""
+    resources, folders = list(resources), list(folders)
+    if not resources and not folders:
+        return bytes(out)
+    secs = [bytes(x.raw) for x in fz.split_sections(bytes(out))]
+    kinds = [x[4] & 0x7F for x in secs]
+    names = [bytes(x[:4]) for x in secs]
+    for name, _ in folders:
+        if _span(kinds, names, None, name.encode(), b"effe"):
+            raise ValueError(f"add_own: the zone already has an effect folder {name!r}")
+    block = list(resources)
+    for name, inner in folders:
+        block += [dir_section(name)] + list(inner) + [END_SECTION]
+    effe = _span(kinds, names, None, b"effe", names[0])
+    if effe is not None:
+        secs[effe[1]:effe[1]] = block
+    else:
+        mode = _span(kinds, names, None, b"mode", names[0])
+        at = mode[1] + 1 if mode else len(secs) - 1           # after mode, else before the root's end
+        secs[at:at] = [dir_section("effe")] + block + [END_SECTION]
+    return b"".join(secs)
+
+
 def graft(out, src, grafts):
     """Copy effect folders from another zone's DAT into ours, their generators moved to our spots:
     grafts [{"folder": "hi01", "at": [[x, y, z] FFXI, ...], "models": ["hi12"]}] (a folder's

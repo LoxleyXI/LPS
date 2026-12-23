@@ -1,5 +1,7 @@
 """Particle effects of our own for a monster ability's file: generators (0x05), their curves (0x19),
-a billboard quad (0x1F) and the particle textures (0x20), drawn in code.
+a billboard quad (0x1F) and the particle textures (0x20), drawn in code. The same encoder writes a
+zone's effect layers (`zone_layer`: a mesh drawn in place by an endless generator, its texture
+scrolling; caves/effect_layers.py).
 
 The format notes are in README.md (Effects). In short:
 - A generator is 0x80 bytes of header (where it attaches, how often it emits, how many) and four
@@ -48,18 +50,21 @@ def stream(entries):
     return b + bytes(-len(b) % 16)
 
 
-def generator(name, attach, streams, every=1, count=1, size_scale=True):
+def generator(name, attach, streams, every=1, count=1, size_scale=True, auto=False, tail=1.0):
     """A 0x05 section. attach: (type, source joint, target joint), the joints being attach slots
-    (type 1 the caster, 2 the target). every: frames between emissions; count: particles each.
-    size_scale: the effect scales with the creature (and its server size), as retail's do."""
+    (type 1 the caster, 2 the target, 0 a world position with no joints). every: frames between
+    emissions; count: particles each. size_scale: the effect scales with the creature (and its
+    server size), as retail's do. auto: the generator starts by itself when its file loads (genFlags
+    0x10), as a zone's ambient ones do, with no routine firing it. tail: the header's eighth float
+    at 0x4C (1 on our creature effects, 0 on every retail zone generator we read)."""
     a_type, j0, j1 = attach
     head = bytearray(0x80)
     struct.pack_into('<HH', head, 0, a_type | j0 << 4 | j1 << 10,
                      (0x440 if a_type == 1 else 0x880) if size_scale else 0)
     if size_scale:
         struct.pack_into('<ff', head, 0x10, 1.0, 1.0)
-    struct.pack_into('<8f', head, 0x30, 1, 1, 1, 0, 1, 1, 1, 1)
-    struct.pack_into('<HHBB', head, 0x64, 0, max(0, every - 1), max(0, count - 1), 0)
+    struct.pack_into('<8f', head, 0x30, 1, 1, 1, 0, 1, 1, 1, tail)
+    struct.pack_into('<HHBB', head, 0x64, 0, max(0, every - 1), max(0, count - 1), 0x10 if auto else 0)
     s1, s2, s3, s4 = (stream(s) for s in streams)
     o1 = 0x90
     o2 = o1 + len(s1)
@@ -69,11 +74,16 @@ def generator(name, attach, streams, every=1, count=1, size_scale=True):
     return D.section(name, 0x05, bytes(head) + s1 + s2 + s3 + s4)
 
 
-def setup(mesh, life, life_var=0, base=(0, 0, 0), billboard=1, stay=True):
+def setup(mesh, life, life_var=0, base=(0, 0, 0), billboard=1, stay=True, flags=None, link=0x0B, lead=0x3C):
     """s2 StandardSetup: the quad to draw, camera-facing (billboard 1) or not (0), particles that
-    stay where they were born (stay) or move with the emitter, their life in frames."""
-    payload = struct.pack('<HHI', billboard, 0x80 if stay else 0, 0) + tag(mesh) + f(0, *base)
-    payload += struct.pack('<BBHH', 0x3C, 0x0B, life, life_var) + bytes(10)
+    stay where they were born (stay) or move with the emitter, their life in frames (0: for ever).
+    flags: (billboard flags, render flags) as raw u16s in place of billboard and stay (render flags:
+    0x0001 lit, 0x0200 no fog, 0x0800 drawn late; billboard flags: 0x1000 writes depth). link: what
+    `mesh` names (0x0B a mesh: a 0x2E, or a 0x1F quad). lead: the byte before the link type (our
+    creature effects write 0x3C; retail's endless zone layers 0)."""
+    bb, rs = flags if flags is not None else (billboard, 0x80 if stay else 0)
+    payload = struct.pack('<HHI', bb, rs, 0) + tag(mesh) + f(0, *base)
+    payload += struct.pack('<BBHH', lead, link, life, life_var) + bytes(10)
     return op(0x01, payload)
 
 
@@ -242,6 +252,41 @@ def aura(prefix, colour, mesh, scale=0.14, life=30, spread=0.6, every=2, blend='
 
 
 KINDS = {'breath': breath, 'burst': burst, 'ring': ground_ring, 'aura': aura}
+
+
+# ── Zone layers ─────────────────────────────────────────────────────────
+
+BLENDS = {'alpha': 0x44, 'additive': 0x48, 'darken': 0x41}   # 0x1E: alpha, added light, reverse subtract
+LAYER_RENDER = 0x0800                 # render flags: unlit, fogged, drawn late (retail's lava and water)
+DEPTH_WRITE = 0x1000                  # billboard flags: write depth (retail's opaque base layers only)
+
+
+def zone_layer(name, mesh, pos, yaw=0.0, scale=1.0, blend='alpha', tint=(128, 128, 128, 128),
+               scroll=(0.0, 0.0), fade=(60.0, 80.0), cull=None, bias=None, depth_write=False):
+    """One layer of a zone effect: a 0x05 generator at a world position (attach type 0) that starts
+    with the zone (auto) and draws the 0x2E mesh `mesh` (its 4-character id) once, for ever (life 0),
+    unlit and fogged, its texture scrolling `scroll` (u, v) per frame (60 a second). pos: FFXI world
+    (y down); yaw: the turn round y (radians, as a zone object's); scale: uniform or (x, y, z).
+    blend: alpha, additive or darken. tint: RGBA bytes, 0x80 neutral, above brightens. fade: the
+    distances (yalms) it fades out between; cull: past this it isn't drawn (default fade's far + 2).
+    bias: the depth bias (op 0x30, a draw order hint; None leaves it out). The op layout is retail's
+    endless lava layers': s1 cull; s2 setup, bias, rotation, scale, blend, tint; s3 fade, u, v."""
+    if blend not in BLENDS:
+        raise ValueError(f'blend {blend!r}: one of {", ".join(BLENDS)}')
+    sx, sy, sz = (scale,) * 3 if isinstance(scale, (int, float)) else scale
+    near, far = fade
+    s1 = [op(0x0A, f(far + 2.0 if cull is None else cull, 0, 0))]
+    s2 = [setup(mesh, 0, base=tuple(pos), flags=(DEPTH_WRITE if depth_write else 0, LAYER_RENDER), lead=0)]
+    if bias is not None:
+        s2.append(op(0x30, f(bias)))
+    s2 += [op(0x09, f(0, yaw, 0)), op(0x0F, f(sx, sy, sz)),
+           op(0x1E, bytes([BLENDS[blend], 0, 0, 0])), op(0x16, bytes(int(c) & 0xFF for c in tint))]
+    s3 = [op(0x2E, f(near, far, 0))]
+    if scroll[0]:
+        s3.append(op(0x27, f(scroll[0])))
+    if scroll[1]:
+        s3.append(op(0x28, f(scroll[1])))
+    return generator(name, (0, 0, 0), [s1, s2, s3, []], every=1, count=1, size_scale=False, auto=True, tail=0.0)
 
 
 def build(tag4, effects):

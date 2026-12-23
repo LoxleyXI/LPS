@@ -51,6 +51,7 @@ the build reads the player's own client files.
 | `surfaces.*` | kit | texture and repeat (yalms per repeat) per surface: `floor`, `wall`, `ceiling`, `shore`, `bed`, `foot`, `overlay`, `water`. |
 | `props` groups | kit | models, where, how many per lobe, scale, solid, sink. glTF props of our own: see below. |
 | `place` | zone | props put by hand (glTF files), by chamber or cave position. See "Props of our own". |
+| `effects` | zone | effect layers: scrolling, blended surfaces (lava, water) drawn by the particle system. See "Effect layers". |
 | `mobs` | zone | types (pool to clone, model to clone + scale/recolour), spawns by room. See `server.py`, `spawns.py`. |
 | `light` | zone | the light colours in every time of day's environment: `{"model_ambient": "#969498", "terrain_ambient": "#7d787e"}` (also `model_sun`, `terrain_sun`). `model` lights props, `terrain` the ground. Raise the ambients when walls and props read as silhouettes: a low ambient leaves every face turned from the light near black. |
 | `layout`, `chambers` | zone | `"chambers"`: sealed arenas listed one by one instead of a grown network. See below. |
@@ -270,6 +271,87 @@ For whoever makes the model, in Blender or anything that exports glTF 2.0.
   triangles are written twice, once each way round.
 - **Names:** the file's name becomes the mesh's (`ice_pillar.glb` -> `lpice_pillar00`) and its
   textures' (`lpicep00`): keep file names short and distinct.
+
+## Effect layers (scrolling surfaces)
+
+Molten rock, flowing water, a glowing pool: a flat mesh of our own drawn by the zone's particle
+system, its texture sliding over it every frame, unlit and blended. Several layers of the same
+shape stack a tenth of a yalm apart, each with its own texture, blend, tint and scroll, and read
+as one moving surface. `effect_layers.py` writes them; `examples/effects/` has a lava pool made in
+code (`make.py`: the mesh and three tiling textures) and a zone that places it
+(`effects_zone.json`).
+
+How the client draws them: the surface is not zone geometry. Each layer is a particle generator
+(0x05) in the zone's effects folder (`effe/lpfx`) that starts with the zone, lives for ever, sits
+at a world position and draws one mesh (0x2E, in `effe`, linked by its 4-character id) with its
+texture coordinates moving by a constant each frame. Unlit, fogged, drawn after the zone, no
+depth write; it fades out between two distances and is skipped beyond them. The ZoneDef never
+names it, so it costs nothing of the 8 MiB budget and never collides: the floor under it is the
+cave's.
+
+### In the zone file
+
+An `effects` list in the `generate` block. Each entry is placed like a prop put by hand (same
+floor raycast, same keys) and carries its layers:
+
+```json
+"effects": [
+  {"model": "lava/pool.glb", "mesh": "lava", "chamber": "fire_1", "at": [0, 0], "yaw": 30, "scale": 1.5,
+   "fade": [60, 80],
+   "layers": [
+     {"texture": "lava/molten.png", "blend": "alpha",    "tint": [255, 140, 60, 128], "scroll": [0.0004, 0]},
+     {"texture": "lava/crust.png",  "blend": "alpha",    "tint": [128, 128, 128, 128], "scroll": [0, 0.0008]},
+     {"texture": "lava/glow.png",   "blend": "additive", "tint": [220, 130, 70, 128],  "scroll": [-0.0006, 0.0003]}]}
+]
+```
+
+| Key | What |
+|---|---|
+| `model` | the glTF file the layer shape comes from. |
+| `mesh` | a mesh's (or node's) name in it; default every drawn mesh in the file. |
+| `chamber`, `at`, `yaw`, `scale`, `lift`, `sink` | as for `place` (above). `scale` is one number. |
+| `fade` | `[near, far]` yalms: it fades out between them (default `[60, 80]`). |
+| `cull` | not drawn beyond this (default `far + 2`). |
+| `layers` | bottom first, one generator each. |
+
+| Layer key | What |
+|---|---|
+| `texture` | the image drawn (PNG or JPEG, power-of-two sides, at most 256). It replaces the mesh's own material: the mesh's UVs map it. |
+| `blend` | `alpha` (cover by the texture's alpha), `additive` (add light: black adds nothing) or `darken` (subtract: the brighter the texture, the darker the result). Default `alpha`. |
+| `tint` | `[r, g, b, a]` bytes multiplying the texture: 128 is neutral, above brightens (glow), the alpha 128 opaque. Default `[128, 128, 128, 128]`. |
+| `scroll` | `[u, v]` added to the texture coordinates each frame (60 a second): 0.0005 is one repeat in about 33 s. Default `[0, 0]`. |
+| `lift` | yalms above the placement. Default 0.1 x (layer number + 1): 0.1, 0.2, 0.3 ... |
+| `fade` | this layer's own `[near, far]`. |
+| `bias` | depth bias, a draw order hint (default -0.01 x (layer number + 1)). |
+| `depth_write` | `true` writes depth (an opaque base layer, as retail's sometimes are). Default `false`. |
+
+Every placement x layer is one generator (about 340 bytes). A model's mesh is written once per
+texture used on it and shared by every placement; each texture once. The build reports them:
+
+```
+effect layers: 6 generators for 2 placements (effe/lpfx, 2,048 bytes), 3 meshes (38,784 bytes), 3 textures (49,440 bytes); file 8,063,840 bytes
+```
+
+### Authoring layers
+
+- **The mesh:** flat (or gently shaped) and lying in the glTF XZ plane, its origin the point that
+  sits on the floor. A few hundred triangles is plenty: the example pool is 440. Fade its rim
+  to clear in the vertex alpha (`COLOR_0`) so the layers melt into the floor instead of ending on
+  a hard edge; triangles touching a see-through vertex go in a blended part, as retail's do.
+  Vertex colours multiply every layer (128 stored is neutral).
+- **UVs:** lay them flat, in yalms divided by how big one repeat should be (the example: one
+  repeat every 6 yalms), so the texture keeps its size whatever the outline.
+- **Ground:** the layers are flat and the cave floor is not. Place them on level floor, or `sink`
+  them a little; the floor shows through where it rises above the layers.
+- **Textures must tile:** they slide for ever, so every edge must meet its opposite. 128 x 128 is
+  enough for most (16 KiB each); retail uses 64 to 256.
+- **A typical stack:** a base (`alpha`, mostly opaque, warm tint); a crust (`alpha`, mostly
+  transparent: dark plates with clear veins, scrolling another way so the veins shift); one or two
+  glows on top (`additive`, black background, tinted above 128 to burn). Slow, different speeds
+  and directions per layer, 0.0003 to 0.01 a frame: the eye reads the differences as flow.
+  `darken` takes light away (smoke shadows, a cooling skin).
+- **Water** is the same with a cool tint: a translucent base (`alpha`, tint alpha under 128),
+  a ripple layer scrolling one way and a highlight (`additive`) the other.
 
 ## What the scanner measures
 

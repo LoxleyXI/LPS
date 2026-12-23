@@ -21,6 +21,8 @@ kit if wanted; the build then reports each chamber's centre, floor and entry poi
 
 Props and surfaces can also be files of our own: glTF props (gltf_props.py) scattered by rules or
 put by hand ("place"), and image files as surface textures. See README.md ("Props of our own").
+"effects" places effect layers (effect_layers.py): glTF meshes drawn by the zone's particle system,
+their textures scrolling, as retail animates lava and water (README.md, "Effect layers").
 
 Test builds (write only where you say, never into the game install):
     python3 modules/caves/build.py --clone 203 --seed 1336 --rooms 5 --out /tmp/410.DAT
@@ -60,7 +62,7 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
     a chambers layout, each chamber's measurements and any warnings (chambers.report,
     chambers.check_spacing). root: as geometry_for's."""
     from zonekit import writer as ffxi_zone
-    from . import kits, props, gltf_props
+    from . import kits, props, gltf_props, effect_layers
     settings, styles, geometry = geometry_for(settings, root)
     seed = settings.get("seed", 1)
     rule_sets = []                                     # (source zone, rules) for add_props
@@ -119,8 +121,14 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
                                        for p, e in own.items()},
                              "texture_bytes": sum(len(r) for r in tex.sections.values())}
     hand = props.place_listed(geometry["net"], geometry, listed, own) if listed else []
+    fx_items = settings.get("effects", [])
+    fx_kit, fx_places = {}, []
+    if fx_items:
+        effect_layers.check(fx_items)
+        fx_kit = effect_layers.kit(fx_items)
+        fx_places = effect_layers.placements(geometry["net"], geometry, fx_items, fx_kit)
     geometry["collision"].pop("_cells", None)
-    avoid = [props.taken_circle(own, p) for p in hand]
+    avoid = [props.taken_circle(own, p) for p in hand] + [props.taken_circle(fx_kit, p) for p in fx_places]
     for spec in rule_sets:
         add_props(geometry, spec, seed, own=own, avoid=avoid)
     if hand:
@@ -130,8 +138,13 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> b
                                 report=stats)
     if settings.get("light"):
         data = set_light(data, settings["light"])
+    if fx_items:
+        data, fx_report = effect_layers.add(data, fx_items, fx_places, fx_kit)
+        if report is not None:
+            report.setdefault("own", {})["effects"] = fx_report
     if report is not None:
         report["writer"] = stats
+        stats["file_bytes"] = len(data)
         if styles is not None:
             from . import chambers
             report["chambers"] = chambers.report(geometry["net"], settings["chambers"])
