@@ -10,6 +10,7 @@ studio/       LPS Studio: web-based equipment editor with 3D preview
 modules/      Feature modules
   items/      Item patching (stats, text, icons)
   equipment/  Gear model recolouring, and new gear models (inject)
+  gear/       Weapons of our own: a GLB model in, a gear DAT per race and hand out
   particles/  Particle effect editing
   strings/    DMSG string resource patching
   ui_icons/   Character nameplate icon patching
@@ -141,6 +142,9 @@ Item id ranges, text resources and nameplate icon slots are listed in each modul
 ```bash
 # Equipment (examples/equipment.json)
 python -m lps equipment config.json   # Recolour gear models, or add new ones (inject)
+
+# Weapons of our own (modules/gear/README.md): one DAT per race and hand, nothing installed
+python3 modules/gear/build.py weapon.json --client out/
 
 # Monsters and zones
 python -m lps mobs mobs.json          # Recoloured, scaled or reskinned monster models

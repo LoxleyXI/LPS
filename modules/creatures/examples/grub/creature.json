@@ -1,0 +1,12 @@
+{
+  "name": "Grub",
+  "model": "grub.glb",
+  "tag": "grub",
+  "routines": "fighter",
+  "moves": [
+    {
+      "clip": "at00",
+      "anim": 4000
+    }
+  ]
+}
