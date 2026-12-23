@@ -1,0 +1,33 @@
+{
+ "zones": [
+  {
+   "name": "Chambers with props of our own",
+   "clone": 154,
+   "zone_id": 416,
+   "generate": {
+    "layout": "chambers", "seed": 7, "voxel": 2.5, "noise": 4, "draw": 150,
+    "chambers": [
+     {"name": "ice", "at": [-200, 0], "radius": [45, 40], "height": 28, "kit": "beaucedine",
+      "props": {
+       "rock": [1, 2],
+       "crystals": {"models": ["crystals.glb"], "where": "floor", "count": [6, 8], "scale": [0.8, 1.4],
+                    "clear": 14, "spacing": 2, "solid": true},
+       "slabs": {"models": ["slab.glb"], "where": "edge", "count": 3, "scale": [1.0, 1.2]}}},
+     {"name": "flags", "at": [200, 0], "radius": [45, 40], "height": 28, "kit": "beaucedine",
+      "surfaces": {"floor": {"texture": "flagstones.png", "repeat": 12},
+                   "shore": {"texture": "flagstones.png", "repeat": 12}}}
+    ],
+    "place": [
+     {"model": "ice_pillar.glb", "chamber": "ice", "at": [22, 0], "yaw": 180},
+     {"model": "ice_pillar.glb", "chamber": "ice", "at": [11, 17.3], "yaw": 240},
+     {"model": "ice_pillar.glb", "chamber": "ice", "at": [-11, 17.3], "yaw": 300},
+     {"model": "ice_pillar.glb", "chamber": "ice", "at": [-22, 0], "yaw": 0},
+     {"model": "ice_pillar.glb", "chamber": "ice", "at": [-11, -17.3], "yaw": 60},
+     {"model": "ice_pillar.glb", "chamber": "ice", "at": [11, -17.3], "yaw": 120},
+     {"model": "slab.glb", "chamber": "flags", "at": [0, 0], "yaw": 270},
+     {"model": "ice_pillar.glb", "chamber": "flags", "at": [0, 14], "scale": 1.5, "sink": 0.02}
+    ]
+   }
+  }
+ ]
+}

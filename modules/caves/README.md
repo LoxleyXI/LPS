@@ -49,7 +49,8 @@ the build reads the player's own client files.
 | `draw`, `fog` | zone | draw and fog distances written into the environment section. |
 | `water.features` | zone | which pit kinds hold water (`lake`, `river`, `moat`, `rim`); the rest freeze over. |
 | `surfaces.*` | kit | texture and repeat (yalms per repeat) per surface: `floor`, `wall`, `ceiling`, `shore`, `bed`, `foot`, `overlay`, `water`. |
-| `props` groups | kit | models, where, how many per lobe, scale, solid, sink. |
+| `props` groups | kit | models, where, how many per lobe, scale, solid, sink. glTF props of our own: see below. |
+| `place` | zone | props put by hand (glTF files), by chamber or cave position. See "Props of our own". |
 | `mobs` | zone | types (pool to clone, model to clone + scale/recolour), spawns by room. See `server.py`, `spawns.py`. |
 | `layout`, `chambers` | zone | `"chambers"`: sealed arenas listed one by one instead of a grown network. See below. |
 
@@ -76,7 +77,7 @@ a single dome over a flat floor, for fights that need room to spread out and fix
 | `height` | the dome's peak over the floor. Walls rise straight for about a quarter of it. |
 | `floor` | floor height (default 0). |
 | `kit` | its own look, from that kit alone. Also `textures`, `surfaces`, `uv`, `foot`, `overlay`, `textures_from`: without `kit` these change the generate block's look, which every chamber without its own shares. |
-| `props` | the kit's prop groups, as in a cave. None unless named (an arena floor stays clear). |
+| `props` | the kit's prop groups, as in a cave, or groups of its own with glTF models. None unless named (an arena floor stays clear). |
 | `entry` | compass degrees from the centre to the player's entry point: 0 east, 90 north (default 270, south). |
 | `spikes` | `[stalactites, stalagmites]` per 40 yalms of radius (default `[3, 2]`). Stalagmites stand against the wall; stalactites never hang lower than 12 yalms over the floor. |
 
@@ -152,6 +153,122 @@ A kit's `props` are named groups:
 
 `props_found` in a draft lists what the source zone places at least twice, most placed first, with
 sizes in yalms. Invisible collision meshes (`hitwall_*`) and land pieces (over 30 yalms) are left out.
+
+More rule keys, for any group: `count` (props a lobe, a number or `[lo, hi]`, whatever the lobe's
+size; instead of `per_lobe`, which scales with it), `clear` (yalms round each lobe's centre kept free:
+an arena's fighting floor), `spacing` (yalms of room beyond the footprints, between this group's
+props and any other).
+
+## Props of our own (glTF)
+
+A prop can be a glTF file (`.glb` or `.gltf`) instead of a source zone's mesh, and a surface can be
+an image file instead of a source zone's texture, so a cave can be dressed with nothing from the
+game in it. `gltf_props.py` turns each file into the same kit entry a zone's mesh gives (a mesh
+section, its textures, collision triangles, bounds), so placement, collision and the budget take
+one path. `examples/props/` has three props and a floor made in code (`make.py`) and a two-chamber
+zone that uses them (`chamber_props.json`).
+
+Paths are relative to the zone file's folder (in a kit file, to the kit's folder).
+
+### In the zone file
+
+**Put by hand:** a `place` list in the `generate` block.
+
+```json
+"place": [
+  {"model": "props/ice_pillar.glb", "chamber": "ice_1", "at": [22, 0], "yaw": 180, "scale": 1.2},
+  {"model": "props/slab.glb", "at": [6, 3], "yaw": 90, "sink": 0.05}
+]
+```
+
+| Key | What |
+|---|---|
+| `model` | the glTF file. |
+| `at` | east and north in yalms: from the chamber's centre when `chamber` is named, else in the cave frame. |
+| `chamber` | a chamber's `name` (chambers layout). |
+| `yaw` | compass degrees the prop's front (+Z) faces: 0 east, 90 north (default 0). |
+| `scale` | one number (default 1). |
+| `solid` | `true`: you can't walk through it; `false`: you can. Default: solid when the file has a collision mesh. |
+| `sink`, `lift` | bed it in by this fraction of its height; raise it by this many yalms. |
+
+Each stands on the floor under it: a line cast straight down onto the collision mesh from 6 yalms
+above the room's floor. Rule props keep clear of props put by hand.
+
+**Scattered:** a prop group whose `models` are glTF files, with any of the rule keys above. In a
+zone with a kit, or in a chamber, a group the kit doesn't have but that gives its own `models` and
+`where` is the zone's own; glTF and source-zone models can share a group.
+
+```json
+"props": {
+  "rock": [1, 2],
+  "crystals": {"models": ["props/crystals.glb"], "where": "floor", "count": [6, 8], "scale": [0.8, 1.4],
+               "clear": 14, "spacing": 2, "solid": true}
+}
+```
+
+**Surface images:** any surface's texture can be an image file, in `surfaces`, `textures`, `foot`
+or `overlay`, in the zone, a chamber or a kit:
+
+```json
+"surfaces": {"floor": {"texture": "textures/flagstones.png", "repeat": 12}}
+```
+
+The image should tile. A `foot` strip reads it as an atlas like any other (`u_max`, `v`): for a
+picture of its own give `"u_max": 1, "v": [0, 1]` (v 1 at the ground).
+
+The build lists what each file of our own costs:
+
+```
+own files: 213,536 bytes of textures (3 glTF props, 1 surface images)
+  ice_pillar.glb: mesh lpice_pillar00, 130 triangles drawn, 24 for collision (its own collision mesh), ...
+```
+
+### Authoring props
+
+For whoever makes the model, in Blender or anything that exports glTF 2.0.
+
+- **Axes and units:** Y up, the front facing +Z (glTF's own convention). In Blender, model it
+  facing the Front view (toward -Y) and export with "+Y Up" on (the default). One unit (metre) is
+  one yalm. For scale: the example pillar is 8 tall; retail
+  props run from flowers under 1 yalm and saplings of 2.4 to 3.6 to trees of about 25.
+- **Pivot:** the origin is the prop's base centre: the point that stands on the floor where it is
+  placed, and the axis it turns round. Model it standing on y = 0. Parts meant to be buried go
+  below 0 (or use `sink`).
+- **Meshes:** any number of meshes and nodes (node transforms are applied; mirrored nodes are
+  fine). Triangles only. Applied modifiers only: skins and animations are ignored.
+- **Triangles:** retail props run 20 to 450 drawn triangles; keep each prop under about 500, and
+  under 1,500 for a large centrepiece. The hard limit is 20,000. The mesh is stored once however
+  often it is placed (about 36 bytes a vertex in the zone file), so drawn triangles cost little
+  space; they cost frame time where many are in view.
+- **Collision:** a mesh or node named `collision`, or ending in it (`pillar_collision`,
+  `collision.001`), is never drawn: it is the prop's collision. Make it a few simple closed
+  shapes, faces outward: a box is 12 triangles, an eight-sided column 24. Every solid placement
+  copies its collision triangles into the zone's collision (about 19 bytes of the 8 MiB ZoneDef
+  each, and about 230 bytes per placement besides), so keep it under about 50 triangles. Without a
+  collision mesh, a prop placed `"solid": true` collides with its drawn triangles: fine for
+  low-poly props, wasteful for detailed ones.
+- **Textures:** one base colour texture per material (PNG or JPEG, embedded or beside the file).
+  Each side a power of two from 8 to 1024 (512 x 256 is fine); anything else is refused. Every
+  zone texture is DXT3, one byte a pixel: 128 x 128 is 16 KiB, 256 x 256 64 KiB, 512 x 512 256 KiB,
+  1024 x 1024 1 MiB. Retail props use 128 and 256; keep to 256 and share one texture across a set
+  of props (the same picture is written once, however many props or surfaces use it). A whole
+  zone file should stay under about 24 MiB; a six-chamber zone is about 7.5 MB before props.
+  Other maps (normal, metallic, emissive) and texture transforms are ignored. A material with no
+  texture is drawn plain white times its base colour.
+- **Vertex colours:** `COLOR_0`, times the material's base colour factor, is the prop's baked
+  light and tint. In a zone the vertex colour modulates the engine's light: 1.0 is the light as
+  the engine gives it, lower darkens (glTF colours stop at 1, so it only darkens). Bake ambient
+  occlusion into it: darker at the foot and in creases. Without `COLOR_0` the prop is lit evenly.
+- **Alpha:** `OPAQUE` (default) ignores the texture's alpha. `MASK` cuts it at `alphaCutoff` (fully
+  there or fully gone, for leaves, lattices, ragged edges) and puts the whole prop in the client's
+  alpha pass, as retail cut-out plants are (its mesh name starts with `_`). `BLEND` keeps the alpha
+  for see-through parts (drawn like water; use sparingly). Alpha is stored at half range (128 is
+  opaque), as every retail zone texture is.
+- **Sides:** faces are seen from the front only (counter-clockwise, the glTF default). Tick
+  "double sided" on a material for thin parts seen from both sides (a banner, a lattice): its
+  triangles are written twice, once each way round.
+- **Names:** the file's name becomes the mesh's (`ice_pillar.glb` -> `lpice_pillar00`) and its
+  textures' (`lpicep00`): keep file names short and distinct.
 
 ## What the scanner measures
 

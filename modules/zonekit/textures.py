@@ -8,6 +8,10 @@ textures, and any below `least` pixels on their longer side, come back as they w
 Layout (from the section's data start): 0x00 kind (0xA1 = DXT), 0x01 name (16), 0x11 a bitmap
 header (0x15 width, 0x19 height), 0x39 FourCC ("1TXD" / "3TXD"), 0x3D data size, 0x41 pitch,
 0x45 the blocks, then a few bytes of padding.
+
+from_image(name16, rgba) writes a new texture section from a picture of our own (caves: glTF props
+and surface images), the way the zones' own textures are stored: DXT3, alpha at half range (128 is
+opaque), no mip levels.
 """
 import struct
 
@@ -125,3 +129,29 @@ def cap(dat, most=512):
                 raw = smaller
         out.append(raw)
     return b"".join(out)
+
+
+ZONE_SIZES = (8, 16, 32, 64, 128, 256, 512, 1024)      # each side a power of two, up to the largest retail's
+
+
+def from_image(name16, rgba, section_name=b"lpst"):
+    """A 0x20 texture section from (h, w, 4) uint8 RGBA, alpha 255 = opaque. Zone textures are all
+    DXT3 with their alpha at half range (an opaque pixel stores 128, as every retail one does), so
+    that is how it is written. Each side must be a power of two from 8 to 1024."""
+    rgba = np.asarray(rgba)
+    h, w = rgba.shape[:2]
+    if w not in ZONE_SIZES or h not in ZONE_SIZES:
+        raise ValueError(f"texture {bytes(name16).decode('ascii', 'replace').strip()!r}: {w} x {h}; each side "
+                         f"must be a power of two from 8 to 1024")
+    img = rgba.astype(np.float32)
+    img[..., 3] *= 128 / 255
+    blocks = encode(img, "3TXD")
+    head = bytearray(0x45)
+    head[0] = 0xA1
+    head[1:17] = bytes(name16)[:16].ljust(16, b" ")
+    struct.pack_into("<III", head, 0x11, 0x28, w, h)
+    struct.pack_into("<HH", head, 0x1D, 1, 8)
+    struct.pack_into("<I", head, 0x35, 0x20)
+    head[0x39:0x3D] = b"3TXD"
+    struct.pack_into("<II", head, 0x3D, len(blocks), (w // 4) * 16)
+    return fz.section_bytes(section_name, fz.T_TEXTURE, bytes(head) + blocks)

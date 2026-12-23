@@ -8,6 +8,8 @@ What the file must hold (the README has the full spec):
   translations (scale is ignored); a clip's length is its last key;
 - optional empties named for attach points (NAME, HEAD_CENTER, DAM_N, ...) parented to the joint
   they follow, or to no joint for the actor's own frame.
+
+static() reads a static scene instead (every mesh where its node puts it), for zone props.
 """
 import base64
 import json
@@ -78,17 +80,88 @@ def trs(node):
     return m
 
 
+def _material_image(doc, buffers, path, mat):
+    """A material's base colour image (encoded bytes, PNG or JPEG), or None."""
+    tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+    if tex is None:
+        return None
+    img = doc['images'][doc['textures'][tex['index']]['source']]
+    if 'bufferView' in img:
+        v = doc['bufferViews'][img['bufferView']]
+        return bytes(buffers[v['buffer']][v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])
+    return _uri(img['uri'], path)
+
+
 def _image(doc, buffers, path):
     for mat in doc.get('materials', []):
-        tex = mat.get('pbrMetallicRoughness', {}).get('baseColorTexture')
-        if tex is None:
-            continue
-        img = doc['images'][doc['textures'][tex['index']]['source']]
-        if 'bufferView' in img:
-            v = doc['bufferViews'][img['bufferView']]
-            return bytes(buffers[v['buffer']][v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])
-        return _uri(img['uri'], path)
+        got = _material_image(doc, buffers, path, mat)
+        if got is not None:
+            return got
     return None
+
+
+def static(path):
+    """Every mesh of a static glTF (zone props: caves/gltf_props.py), at its node's place in the
+    scene, in the file's own frame (Y up, +Z forward). Skins and animations are ignored.
+    Returns [{"node", "mesh" (names), "positions", "normals", "uvs", "colours" ((n, 4) 0..1, or
+    None), "triangles" (counter-clockwise front), "material": {"name", "image" (bytes or None),
+    "factor" (rgba), "alpha" (OPAQUE, MASK, BLEND), "cutoff", "double"}}], one per primitive."""
+    doc, buffers, path = load(path)
+    nodes = doc.get('nodes', [])
+    scene = doc.get('scenes', [{}])[doc.get('scene', 0)] if doc.get('scenes') else \
+        {'nodes': [i for i in range(len(nodes)) if not any(i in n.get('children', []) for n in nodes)]}
+    materials = doc.get('materials', [])
+    out = []
+
+    def visit(i, parent):
+        n = nodes[i]
+        G = parent @ trs(n)
+        if 'mesh' in n:
+            mesh = doc['meshes'][n['mesh']]
+            R = G[:3, :3]
+            Nm = np.linalg.inv(R).T                    # normals by the inverse transpose
+            flip = np.linalg.det(R) < 0                # a mirroring node turns the winding over
+            for prim in mesh['primitives']:
+                if prim.get('mode', 4) != 4:
+                    raise ValueError(f"{path.name}: mesh {mesh.get('name', n['mesh'])}: only triangle "
+                                     f"lists are read (mode {prim.get('mode')})")
+                at = prim['attributes']
+                P = accessor(doc, buffers, at['POSITION'])
+                N = accessor(doc, buffers, at['NORMAL']) if 'NORMAL' in at else None
+                UV = accessor(doc, buffers, at['TEXCOORD_0']) if 'TEXCOORD_0' in at else np.zeros((len(P), 2))
+                C = accessor(doc, buffers, at['COLOR_0']) if 'COLOR_0' in at else None
+                if C is not None and C.shape[1] == 3:
+                    C = np.concatenate([C, np.ones((len(C), 1))], 1)
+                T = accessor(doc, buffers, prim['indices']).astype(np.int64).reshape(-1, 3) \
+                    if 'indices' in prim else np.arange(len(P)).reshape(-1, 3)
+                if flip:
+                    T = T[:, ::-1]
+                Pw = P @ R.T + G[:3, 3]
+                if N is None:                          # flat normals from the faces
+                    Pw, UV = Pw[T].reshape(-1, 3), UV[T].reshape(-1, 2)
+                    C = None if C is None else C[T].reshape(-1, 4)
+                    T = np.arange(len(Pw)).reshape(-1, 3)
+                    f = np.cross(Pw[T[:, 1]] - Pw[T[:, 0]], Pw[T[:, 2]] - Pw[T[:, 0]])
+                    Nw = np.repeat(f, 3, 0)
+                else:
+                    Nw = N @ Nm.T
+                Nw = Nw / np.maximum(np.linalg.norm(Nw, axis=1, keepdims=True), 1e-9)
+                mat = materials[prim['material']] if 'material' in prim else {}
+                pbr = mat.get('pbrMetallicRoughness', {})
+                out.append({'node': n.get('name', ''), 'mesh': mesh.get('name', ''),
+                            'positions': Pw, 'normals': Nw, 'uvs': UV, 'colours': C, 'triangles': T,
+                            'material': {'name': mat.get('name', ''),
+                                         'image': _material_image(doc, buffers, path, mat) if mat else None,
+                                         'factor': tuple(pbr.get('baseColorFactor', (1, 1, 1, 1))),
+                                         'alpha': mat.get('alphaMode', 'OPAQUE'),
+                                         'cutoff': float(mat.get('alphaCutoff', 0.5)),
+                                         'double': bool(mat.get('doubleSided', False))}})
+        for c in n.get('children', []):
+            visit(c, G)
+
+    for i in scene.get('nodes', []):
+        visit(i, np.eye(4))
+    return out
 
 
 def read(path, rate=0.5):

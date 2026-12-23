@@ -58,7 +58,8 @@ else:
 if args.out:
     base = Path(args.base) if args.base else resolve(model_fid(clone), load_all(ffxi_dir()))
     report = {}
-    out = caves.generate_bytes(base.read_bytes(), settings, report=report)
+    root = Path(args.config).resolve().parent if args.config else None   # the zone file's own files
+    out = caves.generate_bytes(base.read_bytes(), settings, report=report, root=root)
     Path(args.out).write_bytes(out)
     print(f"{args.out}: {len(out)} bytes ({base.name} + generated cave, seed {settings.get('seed')})")
     w = report["writer"]
@@ -67,6 +68,16 @@ if args.out:
           f"{w['collision_groups']:,d} of 124,103 in a {cols} x {rows} grid ({cell:g}-yalm cells, "
           f"+-{cols * cell / 2:g} x +-{rows * cell / 2:g} yalms), {w['render_triangles']:,d} render and "
           f"{w['collision_triangles']:,d} collision triangles, {w['props']} props")
+    if "own" in report:
+        o = report["own"]
+        print(f"own files: {o['texture_bytes']:,d} bytes of textures ({len(o['props'])} glTF props, "
+              f"{len(o['images'])} surface images)")
+        for path, p in o["props"].items():
+            print(f"  {Path(path).name}: mesh {p['mesh']}, {p['triangles']:,d} triangles drawn, "
+                  f"{p['collision_triangles']:,d} for collision ({'its own collision mesh' if p['collision_mesh'] else 'the drawn mesh'}), "
+                  f"textures {p['texture_bytes']:,d} bytes, mesh {p['mesh_bytes']:,d} bytes")
+        for path, n in o["images"].items():
+            print(f"  {Path(path).name}: surface texture, {n:,d} bytes")
     if "chambers" in report:
         import json
         side = Path(str(args.out) + ".chambers.json")

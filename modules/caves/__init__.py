@@ -19,6 +19,9 @@ block names the kit and keeps only its own choices; see kits.py and README.md:
 "layout": "chambers" lists sealed arena caverns one by one instead (chambers.py), each with its own
 kit if wanted; the build then reports each chamber's centre, floor and entry point.
 
+Props and surfaces can also be files of our own: glTF props (gltf_props.py) scattered by rules or
+put by hand ("place"), and image files as surface textures. See README.md ("Props of our own").
+
 Test builds (write only where you say, never into the game install):
     python3 modules/caves/build.py --clone 203 --seed 1336 --rooms 5 --out /tmp/410.DAT
 """
@@ -33,9 +36,13 @@ DEFAULT_TEXTURES = {"floor": "delyuka1", "wall": "delkabe1", "ceiling": "delceil
 CAVE_KEYS = ("seed", "rooms", "voxel", "noise", "depth", "extent", "layout", "chambers")
 
 
-def geometry_for(settings):
-    """(resolved settings, per-chamber looks or None, mesh.build() geometry) for a generate block."""
+def geometry_for(settings, root=None):
+    """(resolved settings, per-chamber looks or None, mesh.build() geometry) for a generate block.
+    root: the folder the zone file's own files (glTF props, surface images) are relative to (by
+    default the working folder). Surfaces textured from an image keep its path as their texture
+    until generate_bytes writes it into the zone."""
     from . import mesh, kits
+    settings = kits.with_paths(settings, root or Path.cwd())
     raw, settings = settings, kits.resolve(settings)
     cave = {k: settings[k] for k in CAVE_KEYS if k in settings}
     styles = None
@@ -47,17 +54,25 @@ def geometry_for(settings):
     return settings, styles, geometry
 
 
-def generate_bytes(base_dat: bytes, settings: dict, report=None) -> bytes:
+def generate_bytes(base_dat: bytes, settings: dict, report=None, root=None) -> bytes:
     """The base zone's DAT with its geometry replaced by the generated cave. report: a dict to fill
-    with the writer's figures (budget) and, for a chambers layout, each chamber's measurements and
-    any warnings (chambers.report, chambers.check_spacing)."""
+    with the writer's figures (budget), what the props and images of our own cost ("own") and, for
+    a chambers layout, each chamber's measurements and any warnings (chambers.report,
+    chambers.check_spacing). root: as geometry_for's."""
     from zonekit import writer as ffxi_zone
-    settings, styles, geometry = geometry_for(settings)
+    from . import kits, props, gltf_props
+    settings, styles, geometry = geometry_for(settings, root)
+    seed = settings.get("seed", 1)
+    rule_sets = []                                     # (source zone, rules) for add_props
     if styles is None:
         if settings.get("textures_from"):              # surfaces textured from another zone
             geometry["extra_textures"] = zone_textures(settings["textures_from"])
         if settings.get("props"):
-            add_props(geometry, settings["props"], settings.get("seed", 1))
+            spec = settings["props"]
+            if "rules" not in spec:                    # groups of the zone's own, no kit
+                spec = kits._props({}, spec)
+            if spec:
+                rule_sets.append(spec)
     else:                                              # chambers: every look's textures, props per chamber
         sources = []
         for z in [settings.get("textures_from")] + [st["textures_from"] for st in styles]:
@@ -74,8 +89,42 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None) -> bytes:
             if st["props"]:
                 by_zone.setdefault(st["props"]["from"], []).extend(dict(rule, rooms=[i])
                                                                    for rule in st["props"]["rules"])
-        for z, rules in by_zone.items():
-            add_props(geometry, {"from": z, "rules": rules}, settings.get("seed", 1))
+        rule_sets += [{"from": z, "rules": rules} for z, rules in by_zone.items()]
+
+    # files of our own: glTF props and surface images, named clear of every texture already here
+    listed = settings.get("place", [])
+    models = sorted({m for spec in rule_sets for rule in spec["rules"] for m in rule["models"]
+                     if gltf_props.is_model(m)} | {it["model"] for it in listed})
+    images = sorted({m["texture"] for m in geometry["meshes"] if gltf_props.is_image(m["texture"])})
+    own = {}
+    if models or images:
+        taken = set(ffxi_zone.texture_sections(ffxi_zone.split_sections(bytes(base_dat))))
+        taken |= set(geometry.get("extra_textures") or {})
+        names = gltf_props.Names(taken)
+        tex = gltf_props.Textures(names)
+        surface = {path: tex.image_file(path) for path in images}
+        for m in geometry["meshes"]:
+            if m["texture"] in surface:
+                m["texture"] = surface[m["texture"]].decode("ascii")
+        if surface:
+            geometry["extra_textures"] = {**(geometry.get("extra_textures") or {}),
+                                          **{n: tex.sections[n] for n in surface.values()}}
+        own = gltf_props.load(models, names, tex)
+        if report is not None:
+            report["own"] = {"images": {p: len(tex.sections[n]) for p, n in surface.items()},
+                             "props": {p: {"mesh": e["name16"].decode("ascii").strip(), "triangles": e["triangles"],
+                                           "collision_triangles": e["collision_triangles"],
+                                           "collision_mesh": e["collision_mesh"], "mesh_bytes": len(e["section"]),
+                                           "texture_bytes": sum(len(r) for r in e["texture_sections"].values())}
+                                       for p, e in own.items()},
+                             "texture_bytes": sum(len(r) for r in tex.sections.values())}
+    hand = props.place_listed(geometry["net"], geometry, listed, own) if listed else []
+    geometry["collision"].pop("_cells", None)
+    avoid = [props.taken_circle(own, p) for p in hand]
+    for spec in rule_sets:
+        add_props(geometry, spec, seed, own=own, avoid=avoid)
+    if hand:
+        _add_placed(geometry, own, {}, hand)
     stats = {}
     data = ffxi_zone.build_zone(base_dat, geometry, draw=settings.get("draw"), fog=settings.get("fog"),
                                 report=stats)
@@ -89,14 +138,32 @@ def generate_bytes(base_dat: bytes, settings: dict, report=None) -> bytes:
     return data
 
 
-def add_props(geometry, spec, seed):
-    """Place props from another zone's kit (props.py); solid ones join the collision."""
+def add_props(geometry, spec, seed, own=None, avoid=()):
+    """Place props by rules (props.py): another zone's meshes (spec["from"]) and glTF props of our
+    own (own: gltf_props.load's kit, by path); solid ones join the collision."""
+    from . import props, gltf_props
+    names = sorted({m for rule in spec["rules"] for m in rule["models"]})
+    retail = [n for n in names if not gltf_props.is_model(n)]
+    kit, textures = {}, {}
+    if retail:
+        if spec.get("from") is None:
+            raise ValueError(f"props {retail}: a zone's meshes need a kit (or \"from\") to come from")
+        kit, textures = props.load_kit(zone_dat(spec["from"]).read_bytes(), retail)
+    clash = {e["name16"] for e in (own or {}).values()} & {e["name16"] for e in kit.values()}
+    if clash:
+        raise ValueError(f"props: mesh names {sorted(clash)} are both a glTF prop's and a zone mesh's")
+    kit.update({n: own[n] for n in names if gltf_props.is_model(n)})
+    placements = props.place(geometry["net"], geometry, spec, kit, seed, avoid=avoid)
+    _add_placed(geometry, kit, textures, placements)
+
+
+def _add_placed(geometry, kit, textures, placements):
+    """Placements into geometry["props"] (the writer's block); solid ones' triangles join the
+    collision."""
     import numpy as np
     from . import props
-    src = zone_dat(spec["from"])
-    names = sorted({m for rule in spec["rules"] for m in rule["models"]})
-    kit, textures = props.load_kit(src.read_bytes(), names)
-    placements = props.place(geometry["net"], geometry, spec, kit, seed)
+    for n in {p["mesh"] for p in placements}:          # glTF props carry their own textures
+        textures = {**textures, **kit[n].get("texture_sections", {})}
     earlier = geometry.get("props")                    # props from another kit already placed
     col = geometry["collision"]
     solid = [props.world_triangles(kit, p) for p in placements if p["solid"]]
@@ -112,8 +179,8 @@ def add_props(geometry, spec, seed):
         col["wall"] = np.concatenate([col["wall"], np.abs(n[:, 2]) < 0.5])
     block = props.for_writer(kit, textures, placements)
     if earlier:
-        block = {"sections": earlier["sections"] + block["sections"],
-                 "textures": dict(block["textures"], **earlier["textures"]),
+        block = {"sections": earlier["sections"] + [b for b in block["sections"] if b not in earlier["sections"]],
+                 "textures": {**block["textures"], **earlier["textures"]},
                  "objects": earlier["objects"] + block["objects"]}
         placements = geometry["prop_placements"] + placements
     geometry["props"] = block
@@ -130,10 +197,10 @@ def zone_dat(zone_id):
     return hd(resolve(model_fid(zone_id), load_all(ffxi_dir())))
 
 
-def generate_into(dat_path: Path, settings: dict) -> None:
+def generate_into(dat_path: Path, settings: dict, root=None) -> None:
     """Rewrite a cloned zone DAT in place (the zones module calls this after cloning)."""
     dat_path = Path(dat_path)
-    dat_path.write_bytes(generate_bytes(dat_path.read_bytes(), settings))
+    dat_path.write_bytes(generate_bytes(dat_path.read_bytes(), settings, root=root))
 
 
 def zone_textures(zone_id):

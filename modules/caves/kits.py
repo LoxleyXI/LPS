@@ -30,8 +30,27 @@ UV_SURFACES = ("floor", "wall", "ceiling", "shore", "bed")     # surfaces laid w
 
 
 def load(name):
+    """A kit by name (kits/<name>.json) or path. Files of our own it names (glTF props, surface
+    images) are relative to the kit file's folder."""
     path = Path(name) if str(name).endswith(".json") else KITS / f"{name}.json"
-    return json.loads(path.read_text())
+    return with_paths(json.loads(path.read_text()), path.parent)
+
+
+def own_file(v):
+    """A value naming a file of our own: a glTF model or an image."""
+    return isinstance(v, str) and v.lower().endswith((".glb", ".gltf", ".png", ".jpg", ".jpeg"))
+
+
+def with_paths(value, root):
+    """`value` (a generate block, a kit) with every relative path to a file of our own made
+    absolute against `root`."""
+    if isinstance(value, dict):
+        return {k: with_paths(v, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [with_paths(v, root) for v in value]
+    if own_file(value) and root is not None and not Path(value).is_absolute():
+        return str((Path(root) / value).resolve())
+    return value
 
 
 def _merge(base, over):
@@ -99,10 +118,8 @@ def chamber_styles(settings, defaults, zone_kit=None):
                 style[key] = r[key]
         if "kit" in own:
             style["props"] = r.get("props")
-        elif own.get("props"):
-            if not zone_kit:
-                raise ValueError(f"chamber {ch.get('name')}: props need a kit (the chamber's or the zone's)")
-            style["props"] = _props(load(zone_kit), own["props"])
+        elif own.get("props"):                         # the zone kit's groups, or rules of its own
+            style["props"] = _props(load(zone_kit) if zone_kit else {}, own["props"])
         else:
             style["props"] = None
         out.append(style)
@@ -120,12 +137,16 @@ def _props(kit, chosen):
     rules = []
     for name, over in chosen.items():
         if name not in groups:
-            raise ValueError(f"kit {kit.get('name')}: no prop group {name!r} (has {sorted(groups)})")
+            if isinstance(over, dict) and "models" in over:     # a rule of the zone's own (glTF props)
+                rules.append({k: v for k, v in over.items() if k != "note"})
+                continue
+            raise ValueError(f"kit {kit.get('name')}: no prop group {name!r} (has {sorted(groups)}); a group "
+                             f"of the zone's own needs its \"models\" and \"where\"")
         if isinstance(over, list):
             over = {"per_lobe": over}
         rule = {k: v for k, v in _merge(groups[name], over).items() if k != "note"}
         rules.append(rule)
-    return {"from": kit["from"], "rules": rules}
+    return {"from": kit.get("from"), "rules": rules}
 
 
 # --- scanning a source zone -----------------------------------------------------------------------

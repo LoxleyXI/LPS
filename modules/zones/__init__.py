@@ -347,7 +347,7 @@ def apply_zones(config_path: Path):
                 if _here not in _sys.path:
                     _sys.path.insert(0, _here)
                 import caves
-                caves.generate_into(dst, entry['generate'])
+                caves.generate_into(dst, entry['generate'], root=Path(config_path).resolve().parent)
                 print(f'           generated cave: seed {entry["generate"].get("seed")}, '
                       f'{entry["generate"].get("rooms", 5)} rooms')
 
