@@ -69,7 +69,7 @@ def build(tag4, sounds, here=Path('.')):
     sounds: [{"file": "sounds/roar.wav", "id": 950001, "at": "start"|"contact", "from":
     "caster"|"target", "far": 30, "near": 10}]. Returns (sections bytes, {"start": [cmds],
     "contact": [cmds]}, {sound id: .spw bytes})."""
-    secs, cmds, files = [], {'start': [], 'contact': []}, {}
+    secs, cmds, files = [], {'start': [], 'contact': [], 'hit': []}, {}
     for k, s in enumerate(sounds):
         name = f'{tag4[:2]}s{k}'
         sid = int(s['id'])

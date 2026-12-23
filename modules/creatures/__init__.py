@@ -122,9 +122,10 @@ def move_dat(tag, clip_body, frames60, contact60, effect_list=None, sound_list=N
     L = max(2, frames60)
     hit = max(1, min(contact60, L - 1))
     from . import effects as fx
-    fx_data, fire = fx.build(tag, effect_list) if effect_list else (b'', {'start': [], 'contact': []})
+    none = {'start': [], 'contact': [], 'hit': []}
+    fx_data, fire = fx.build(tag, effect_list) if effect_list else (b'', dict(none))
     from . import sounds as snd
-    snd_data, cue, spws = snd.build(tag, sound_list, here) if sound_list else (b'', {'start': [], 'contact': []}, {})
+    snd_data, cue, spws = snd.build(tag, sound_list, here) if sound_list else (b'', dict(none), {})
     fire = {k: cue[k] + fire[k] for k in fire}
     main = D.routine('main', [
         D.raw(0x1F, 0, L, '00000000'),
@@ -140,7 +141,8 @@ def move_dat(tag, clip_body, frames60, contact60, effect_list=None, sound_list=N
         D.link('proc', 24),
         D.raw(0x28, 0, 0, '00004041'),
     ])
-    sub1 = D.routine('sub1', [D.raw(0x25, 2, 28, FLINCH25), D.link('mdam')])
+    # sub1 runs once for each target the move hits: "hit" effects and sounds go here, on that target
+    sub1 = D.routine('sub1', [*fire['hit'], D.raw(0x25, 2, 28, FLINCH25), D.link('mdam')])
     data = b''.join([D.folder(tag[:3] + '_'), fx_data, sub1, main, D.section('wz00', 0x2B, clip_body),
                      snd_data, D.end()])
     return data, spws

@@ -214,8 +214,9 @@ def burst(prefix, colour, mesh, count=10, speed=0.03, scale=0.08, growth=0.003, 
     return [g], [_alpha_curve(curve, peak, 0.3)]
 
 
-def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34, peak=0.6, blend='add'):
-    """A flat ring spreading out on the ground under the caster (a slam, a stamp)."""
+def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34, peak=0.6, blend='add', on='caster'):
+    """A flat ring on the ground under the caster (or the target, `on`): spreading out (a slam, a
+    stamp), or closing in with a negative growth. Its radius is 2 x scale yalms."""
     curve = f'{prefix}a2'
     s2 = [setup(mesh, life, 0, base=(0, -0.05, 0), billboard=0, stay=True),
           op(0x09, f(-math.pi / 2, 0, 0)),
@@ -224,7 +225,8 @@ def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34, peak=0.6,
           op(0x16, bytes(colour)),
           op(0x2D, struct.pack('<I', 0) + tag(curve) + bytes(4), SLOT_ALPHA)]
     s3 = [op(0x0E), op(0x08, slot=SLOT_SCALE), op(0x1B, slot=SLOT_ALPHA)]
-    g = generator(f'{prefix}02', (1, 0, 48), [[], s2, s3, []], every=60, count=1, size_scale=False)
+    attach = (1, 0, 48) if on == 'caster' else (2, 0, 48)
+    g = generator(f'{prefix}02', attach, [[], s2, s3, []], every=60, count=1, size_scale=False)
     return [g], [_alpha_curve(curve, peak, 0.2)]
 
 
@@ -246,11 +248,11 @@ def build(tag4, effects):
     """Sections for a move's effects and the routine commands that fire them.
 
     effects: [{"kind": "breath"|"burst"|"ring"|"aura", "colour": [r, g, b, a], "texture":
-    "puff"|"spark"|"ring"|"shard", "at": "start"|"contact", "frames": duration in 60ths, plus
+    "puff"|"spark"|"ring"|"shard", "at": "start"|"contact"|"hit" (on each target hit), "frames": duration in 60ths, plus
     any of the preset's keyword arguments}]. Returns (sections bytes, {"start": [cmds],
     "contact": [cmds]})."""
     gens, curves, quads, textures = [], [], {}, {}
-    fire = {'start': [], 'contact': []}
+    fire = {'start': [], 'contact': [], 'hit': []}
     for k, e in enumerate(effects):
         texname = e.get('texture', 'puff')
         quad = f'{tag4[:2]}{texname[:2]}'
