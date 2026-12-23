@@ -116,6 +116,25 @@ def install_file(data, fid, only=None):
     return out
 
 
+def install_sound(data, sound_id, only=None):
+    """Put a .spw in every overlay beside the game (the same overlays `install` uses), at the path
+    the client builds from the sound id; with none, in the game folder. Returns the paths written."""
+    from xidat.paths import ffxi_dir, dats_root
+    from creatures.sounds import se_path
+    ffxi = ffxi_dir()
+    root = dats_root(ffxi)
+    overlays = sorted(p.parent.parent for p in root.glob('**/ROM10/FTABLE10.DAT')) if root.exists() else []
+    if only:
+        overlays = [o for o in overlays if o.relative_to(root).as_posix() in only]
+    out = []
+    for base in overlays or [ffxi]:
+        dst = base / se_path(sound_id)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+        out.append(dst)
+    return out
+
+
 def install(data, model_id=None, only=None):
     """Put the DAT in the client and register it at a model id. Every overlay beside the game with
     its own FTABLE10 gets it (a client reading any one of them sees only that overlay's table);
@@ -171,7 +190,7 @@ def main():
     a = ap.parse_args()
     cfg = json.loads(a.config.read_text())
     here = a.config.resolve().parent
-    data, report, moves = build(cfg, here)
+    data, report, moves, sound_files = build(cfg, here)
     out = a.out or here / 'build'
     out.mkdir(parents=True, exist_ok=True)
     dat = out / f"{cfg['name'].replace(' ', '_')}.DAT"
@@ -186,7 +205,14 @@ def main():
     for anim, mdata in moves:
         (out / f'move_{anim}.DAT').write_bytes(mdata)
         print(f'move {anim}: {out / f"move_{anim}.DAT"} ({len(mdata):,} bytes, file id {move_fid(anim)})')
+    from creatures.sounds import se_path
+    for sid, sdata in sound_files.items():
+        (out / se_path(sid).name).write_bytes(sdata)
+        print(f'sound {sid}: {out / se_path(sid).name} ({len(sdata):,} bytes)')
     if a.install:
+        for sid, sdata in sound_files.items():
+            for dst in install_sound(sdata, sid, a.overlays.split(',') if a.overlays else None):
+                print(f'installed: sound {sid} -> {dst}')
         for anim, mdata in moves:
             for dst in install_file(mdata, move_fid(anim), a.overlays.split(',') if a.overlays else None):
                 print(f'installed: move {anim} -> {dst}')

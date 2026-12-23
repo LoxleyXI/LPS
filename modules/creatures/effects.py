@@ -195,7 +195,8 @@ def breath(prefix, colour, mesh, speed=0.11, scale=0.05, growth=0.012, life=40, 
     s2 = [setup(mesh, life, 8), op(0x02, f(speed, 0, 0), SLOT_POS),
           op(0x03, f(0.006, 0.02, 0.022), SLOT_POS), op(0x07, f(0, 0.05, 1, 1, 1, 0, 0))] + s2
     s1 = [op(0x11, struct.pack('<I', 0x3FD))]
-    # retail breaths don't scale with the creature: a size-scaled stream came out metres wide
+    # Every preset is sized in metres (size_scale off): scaled with the creature, a breath came
+    # out screen-wide and a ground ring spread across the whole stage.
     g = generator(f'{prefix}00', (1, mouth, 48), [s1, s2, s3, []], every=every, size_scale=False)
     return [g], [_alpha_curve(curve, peak, 0.4)]
 
@@ -209,7 +210,7 @@ def burst(prefix, colour, mesh, count=10, speed=0.03, scale=0.08, growth=0.003, 
           op(0x1F, f(0, 0.1, 1, 1, 1, -math.pi / 2, math.pi / 2, 0, 0.6) + struct.pack('<II', 1, count - 1)),
           op(0x08, f(speed), SLOT_POS)] + s2
     attach = (2, 0, 21) if on == 'target' else (1, 21, 48)
-    g = generator(f'{prefix}01', attach, [[], s2, s3, []], every=60, count=count)
+    g = generator(f'{prefix}01', attach, [[], s2, s3, []], every=60, count=count, size_scale=False)
     return [g], [_alpha_curve(curve, peak, 0.3)]
 
 
@@ -223,7 +224,7 @@ def ground_ring(prefix, colour, mesh, scale=0.5, growth=0.05, life=34, peak=0.6,
           op(0x16, bytes(colour)),
           op(0x2D, struct.pack('<I', 0) + tag(curve) + bytes(4), SLOT_ALPHA)]
     s3 = [op(0x0E), op(0x08, slot=SLOT_SCALE), op(0x1B, slot=SLOT_ALPHA)]
-    g = generator(f'{prefix}02', (1, 0, 48), [[], s2, s3, []], every=60, count=1)
+    g = generator(f'{prefix}02', (1, 0, 48), [[], s2, s3, []], every=60, count=1, size_scale=False)
     return [g], [_alpha_curve(curve, peak, 0.2)]
 
 
@@ -234,7 +235,7 @@ def aura(prefix, colour, mesh, scale=0.14, life=30, spread=0.6, every=2, blend='
     s2 = [setup(mesh, life, 8, stay=False), op(0x02, f(0, -0.012, 0), SLOT_POS),
           op(0x07, f(spread * 0.3, spread, 1, 1, 1, 0, 0))] + s2
     s1 = [op(0x11, struct.pack('<I', 0x3FD))]
-    g = generator(f'{prefix}03', (1, 21, 48), [s1, s2, s3, []], every=every)
+    g = generator(f'{prefix}03', (1, 21, 48), [s1, s2, s3, []], every=every, size_scale=False)
     return [g], [_alpha_curve(curve, peak, 0.5)]
 
 

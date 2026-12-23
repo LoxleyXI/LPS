@@ -78,8 +78,8 @@ FTABLE10 (`--overlays` picks some); a client reads its file tables at start-up, 
 needs a client restart, a rebuilt one only a zone change.
 
 Verified in game: a walker loads, draws, idles and walks; a fighter's swings land (their result
-messages show at the contact frame); a 20 m, 4,000-triangle dragon loads. Sounds and ability
-effects are not written yet.
+messages show at the contact frame); a 20 m, 4,000-triangle dragon loads; a move's particle
+effects draw.
 
 ## Effects
 
@@ -102,3 +102,24 @@ A move's `effects` in the creature file add particle effects of our own to its f
 Any other field goes to the preset (`effects.py`: speed, scale, growth, life, count, every...).
 `effects.py` has the generator format: a 0x80-byte header and four opcode streams, curves (0x19),
 a billboard quad (0x1F) and particle textures (0x20, colour at full range, alpha at half).
+
+## Sounds
+
+A move's `sounds` play a sound file of your own with it:
+
+```json
+{"clip": "ta30", "anim": 4004, "sounds": [{"file": "sounds/roar.wav", "id": 950004, "at": "contact"}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `file` | the sound, relative to the creature file: a 48 kHz mono 16-bit WAV is read as it is; anything else needs ffmpeg |
+| `id` | the sound id it is written at; pick one no installed sound uses (retail's stop at 564016) |
+| `at` | `contact` (default) or `start` |
+| `from` | `caster` (default) or `target`: where the sound plays from |
+| `far`, `near` | the distances it fades over, in yalms (default 30 and 10) |
+
+The build writes `se<id>.spw` beside the DATs (16-bit PCM, a format retail uses), a pointer section
+(0x3D, "SeSep") in the move's file and the command that plays it (op 0x0A from the caster, 0x0B
+from the target). `--install` puts the .spw at `sound/win/se/se<id // 1000>/se<id>.spw` in each
+overlay.
